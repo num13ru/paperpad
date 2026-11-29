@@ -39,6 +39,26 @@ when previewing controls without dispatching actions to Hammerspoon. The
 [example Hammerspoon handler](tools/hammerspoon/init.example.lua) shows how to
 wire up the application grid.
 
+PaperSpoon opens the fullscreen operator console and requires a terminal on
+both stdin and stdout. Use **Tab** and **Shift+Tab** to change groups, **arrows**
+to select a button, and **Enter** to run it. You can also click a visible
+button. **Esc** cancels a parameter editor. **F** toggles log follow and
+**Q** or **Ctrl+C** exits. Focus the log to use **Page Up**, **Page Down**,
+**Home**, **End**, and the left and right arrows. A `SIGKILL` cannot restore
+terminal settings.
+
+The on-screen log retains up to 5,000 messages. The persistent session log
+and latency JSONL remain available for analysis.
+
+Drag across the log to select text, then press **C** to copy it. Selection
+pauses follow. **Esc** clears the selection and **F** resumes follow.
+On macOS this uses the system clipboard. On other hosts, the terminal
+must allow OSC 52 clipboard writes.
+
+Apple Music is the default **Now Playing** provider and requires macOS.
+Select **Now Playing → Start** to begin live updates. Launch with
+`--now-playing-fake` to use the simulated provider and enable its test controls.
+
 ### Install or update the Kindle extension
 
 Stop PaperPad with its on-screen **Exit** button before connecting the Kindle

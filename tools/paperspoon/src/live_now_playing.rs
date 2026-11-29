@@ -13,8 +13,9 @@ use paperspoon::now_playing_provider::{
 };
 use paperspoon::now_playing_renderer::{LiveControl, LiveLayout, LiveNowPlayingRenderer};
 
+use crate::frame_sender::FrameSender;
 use crate::server::FrameTarget;
-use crate::{FrameSender, append_host_log_record};
+use paperspoon::operator_log::{self, append_host_log_record};
 
 const MEDIA_QUEUE_CAPACITY: usize = 8;
 const ARTWORK_CACHE_CAPACITY: usize = 8;
@@ -23,9 +24,10 @@ const PAUSED_POLL: Duration = Duration::from_secs(2);
 const MAX_INACTIVE_POLL: Duration = Duration::from_secs(5);
 const COMMAND_OBSERVATION_WINDOW: Duration = Duration::from_secs(5);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ProviderKind {
     Fake,
+    #[default]
     AppleMusic,
 }
 
@@ -36,13 +38,15 @@ impl ProviderKind {
             #[cfg(target_os = "macos")]
             Self::AppleMusic => Ok(Box::new(paperspoon::now_playing_provider::AppleMusic)),
             #[cfg(not(target_os = "macos"))]
-            Self::AppleMusic => Err("the Apple Music provider requires macOS".into()),
+            Self::AppleMusic => {
+                Err("Apple Music requires macOS. Use --now-playing-fake for testing.".into())
+            }
         }
     }
 }
 
 pub(crate) struct LiveNowPlaying {
-    provider: Option<ProviderKind>,
+    provider: ProviderKind,
     progress_interval: Duration,
     frames: FrameSender,
     log_path: String,
@@ -329,7 +333,7 @@ struct Shared {
 
 impl Shared {
     fn log(&self, message: &str) {
-        println!("{message}");
+        operator_log::info!("{message}");
         append_host_log_record(&self.log_path, message);
     }
 }
@@ -337,7 +341,7 @@ impl Shared {
 impl LiveNowPlaying {
     pub(crate) fn new(
         frames: FrameSender,
-        provider: Option<ProviderKind>,
+        provider: ProviderKind,
         progress_interval: Duration,
         log_path: String,
     ) -> Self {
@@ -361,11 +365,8 @@ impl LiveNowPlaying {
         if slot.is_some() {
             return Ok(());
         }
-        let kind = self
-            .provider
-            .ok_or("select --now-playing-fake or --now-playing-apple-music at startup")?;
-        let media = kind.create()?;
-        let artwork = kind.create()?;
+        let media = self.provider.create()?;
+        let artwork = self.provider.create()?;
         let shared = Arc::new(Shared {
             cancel: AtomicBool::new(false),
             state: Mutex::new(State::new(self.target())),
@@ -414,21 +415,20 @@ impl LiveNowPlaying {
         drop(work);
         for worker in workers {
             if worker.join().is_err() {
-                eprintln!("Now Playing worker stopped unexpectedly");
+                operator_log::error!("Now Playing worker stopped unexpectedly");
             }
         }
         self.frames.set_live_active(false);
         true
     }
 
-    #[cfg(target_os = "macos")]
     pub(crate) fn shutdown(&self) {
         self.shutting_down.store(true, Ordering::Relaxed);
         self.stop();
     }
 
     fn target(&self) -> Option<FrameTarget> {
-        self.frames.current.frame_target(PixelFormat::Gray8).ok()
+        self.frames.frame_target(PixelFormat::Gray8).ok()
     }
 
     // Called only after the server installs, resizes, or clears its current connection.
@@ -469,7 +469,7 @@ impl LiveNowPlaying {
         if let Some(command) = command
             && let Err(error) = session.work.try_send(command)
         {
-            eprintln!("Now Playing input: {error}");
+            operator_log::error!("Now Playing input: {error}");
         }
         true
     }
@@ -480,6 +480,19 @@ impl LiveNowPlaying {
             return "Now Playing stopped".into();
         };
         let state = session.shared.state.lock().expect("Now Playing state");
+        Self::describe(&state)
+    }
+
+    pub(crate) fn try_status(&self) -> Option<String> {
+        let slot = self.session.try_lock().ok()?;
+        let Some(session) = slot.as_ref() else {
+            return Some("Now Playing stopped".into());
+        };
+        let state = session.shared.state.try_lock().ok()?;
+        Some(Self::describe(&state))
+    }
+
+    fn describe(state: &State) -> String {
         let client = if state.target.is_some() {
             "Gray8 connected"
         } else {
@@ -500,7 +513,7 @@ impl LiveNowPlaying {
     }
 
     pub(crate) fn fake(&self, change: FakeChange) -> Result<(), String> {
-        if self.provider != Some(ProviderKind::Fake) {
+        if self.provider != ProviderKind::Fake {
             return Err("fake playback changes require --now-playing-fake".into());
         }
         self.enqueue(MediaWork::Fake(change))
@@ -585,7 +598,7 @@ fn media_loop(
             if error.is_some() { "error" } else { "ok" },
         ));
         if error_changed && let Some(error) = error {
-            eprintln!("Now Playing acquisition: {error}");
+            operator_log::error!("Now Playing acquisition: {error}");
         }
         if let Some(started) = observed {
             observe_command = None;
@@ -638,14 +651,14 @@ fn media_loop(
                     }
                     Ok(()) => {}
                     Err(error) => {
-                        eprintln!("Now Playing command failed: {error}");
+                        operator_log::error!("Now Playing command failed: {error}");
                         observe_command = None;
                     }
                 };
             }
             Ok(MediaWork::Fake(change)) => {
                 if let Err(error) = provider.simulate(change, Instant::now()) {
-                    eprintln!("Now Playing simulation: {error}");
+                    operator_log::error!("Now Playing simulation: {error}");
                 }
             }
             Ok(MediaWork::Refresh) => {
@@ -706,7 +719,7 @@ fn artwork_loop(shared: &Shared, mut provider: Box<dyn MediaProvider>) {
         let artwork = match result {
             Ok(artwork) => artwork,
             Err(error) => {
-                eprintln!("Now Playing artwork: {error}");
+                operator_log::error!("Now Playing artwork: {error}");
                 continue;
             }
         };
@@ -723,7 +736,7 @@ fn render_loop(shared: &Shared, frames: &FrameSender, interval: Duration) {
     let mut renderer = match LiveNowPlayingRenderer::new() {
         Ok(renderer) => renderer,
         Err(error) => {
-            eprintln!("Now Playing renderer: {error}");
+            operator_log::error!("Now Playing renderer: {error}");
             return;
         }
     };
@@ -780,7 +793,7 @@ fn render_loop(shared: &Shared, frames: &FrameSender, interval: Duration) {
         let frame = match result {
             Ok(frame) => frame,
             Err(error) => {
-                eprintln!("Now Playing frame: {error}");
+                operator_log::error!("Now Playing frame: {error}");
                 continue;
             }
         };
@@ -817,7 +830,7 @@ fn render_loop(shared: &Shared, frames: &FrameSender, interval: Duration) {
                 unchanged = 0;
             }
             Ok(None) => {}
-            Err(error) => eprintln!("Now Playing frame: {error}"),
+            Err(error) => operator_log::error!("Now Playing frame: {error}"),
         }
     }
 }
