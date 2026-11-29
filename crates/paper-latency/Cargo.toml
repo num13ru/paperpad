@@ -1,0 +1,7 @@
+[package]
+name = "paper-latency"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+paper-protocol = { path = "../paper-protocol" }

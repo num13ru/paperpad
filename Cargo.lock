@@ -2008,6 +2008,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paper-latency"
+version = "0.1.0"
+dependencies = [
+ "paper-protocol",
+]
+
+[[package]]
 name = "paper-protocol"
 version = "0.1.0"
 dependencies = [
@@ -2023,6 +2030,7 @@ dependencies = [
  "image",
  "libc",
  "media-remote",
+ "paper-latency",
  "paper-protocol",
  "ratatui",
  "signal-hook",
@@ -2528,6 +2536,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+ "paper-latency",
  "paper-protocol",
 ]
 
