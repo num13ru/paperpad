@@ -1,5 +1,6 @@
+use super::media::CommandObservation;
 use super::*;
-use crate::server::CurrentConnection;
+use crate::session::server::CurrentConnection;
 use paper_protocol::V2PixelFormats;
 use paperspoon::now_playing_provider::RepeatMode;
 use std::net::{TcpListener, TcpStream};
@@ -130,11 +131,7 @@ fn mode_buttons_dispatch_and_reconcile_while_paused() {
         };
         assert_eq!(resolved, command);
         assert!(state.pointer(up).is_none());
-        let observation = CommandObservation {
-            started: now,
-            command,
-            before: state.playback.clone(),
-        };
+        let observation = CommandObservation::new(now, command, state.playback.clone());
         assert!(!observation.matches(&state.playback, now));
         provider
             .command(&track_id, resolved, &AtomicBool::new(false))

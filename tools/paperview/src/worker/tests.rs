@@ -1,5 +1,5 @@
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::time::Instant;
@@ -9,7 +9,9 @@ use paper_protocol::{
     decode_v2_message, decode_v2_payload, encode_v2_frame,
 };
 
+use super::session::send_pending_pointers;
 use super::*;
+use crate::receiver::read_next_frame;
 
 fn test_frame(frame_id: u64, value: u8) -> ReceivedFrame {
     let frame = Gray8Frame::new(2, 2, vec![value; 4]).expect("valid test frame");

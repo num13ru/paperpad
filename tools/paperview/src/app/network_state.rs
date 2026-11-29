@@ -1,3 +1,5 @@
+//! Connection status and the latest drawable frame for the preview window.
+
 use std::path::Path;
 
 use paperview::export::{export_source_png, source_png_filename};

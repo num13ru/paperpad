@@ -17,17 +17,17 @@ use paperspoon::operator_log;
 use paperspoon::operator_log::write_log_record;
 
 use crate::dispatch::forward_url;
-use crate::frame_sender::{
+use crate::live_now_playing::LiveNowPlaying;
+use crate::options::Options;
+use crate::session::frame_sender::{
     ApplicationSend, AuthoritativeFrame, FrameSender, matching_application_viewport,
     replace_application_frame, replace_hello_frame,
 };
-use crate::inbound::{
+use crate::session::inbound::{
     SessionMessage, read_negotiated_hello, read_session_message, read_v3_session_message,
 };
-use crate::latency;
-use crate::live_now_playing::LiveNowPlaying;
-use crate::options::Options;
-use crate::server::{CurrentConnection, SharedStatus};
+use crate::session::latency;
+use crate::session::server::{CurrentConnection, SharedStatus};
 
 pub(crate) fn run_listener(
     listener: TcpListener,

@@ -7,9 +7,9 @@ use paper_protocol::PixelFormat;
 use paperspoon::application_ui::ApplicationUi;
 use paperspoon::operator_log;
 
-use crate::frame_sender::{ApplicationSend, FrameSender};
 use crate::live_now_playing::LiveNowPlaying;
-use crate::server::FrameTarget;
+use crate::session::frame_sender::{ApplicationSend, FrameSender};
+use crate::session::server::FrameTarget;
 use paperspoon::operator::{LiveCommand, OperatorCommand};
 use paperspoon::operator_log::append_host_log_record;
 

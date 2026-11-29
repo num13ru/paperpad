@@ -1,5 +1,7 @@
 use super::*;
+use crate::now_playing_provider::FakeChange;
 use crate::operator_log::{Level, LogBuffer};
+use std::path::PathBuf;
 
 fn test_context() -> AppContext {
     AppContext {

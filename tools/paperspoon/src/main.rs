@@ -3,17 +3,11 @@
 use std::env;
 use std::io::{self, IsTerminal};
 
-mod discovery;
 mod dispatch;
-mod frame_sender;
-mod image_frame;
-mod inbound;
-mod latency;
-mod listener;
 mod live_now_playing;
 mod options;
-mod server;
-mod terminal;
+mod runtime;
+mod session;
 
 use options::parse_options;
 
@@ -51,7 +45,7 @@ fn main() -> io::Result<()> {
             "PaperSpoon requires a terminal on both stdin and stdout",
         ));
     }
-    terminal::run(opts)
+    runtime::run(opts)
 }
 
 #[cfg(test)]

@@ -5,10 +5,13 @@
 //! buffer; the binary drives it and executes the returned effects through
 //! the shared dispatcher.
 
-use std::path::PathBuf;
+mod controls;
+mod editor;
 
-use crate::now_playing_provider::FakeChange;
-use crate::operator::{DiagnosticFrame, DiagnosticPattern, LiveCommand, OperatorCommand};
+pub use controls::{Button, ButtonKind, Group};
+pub use editor::{EditorKind, EditorState};
+
+use crate::operator::{DiagnosticFrame, LiveCommand, OperatorCommand};
 use crate::operator_log::{LogBuffer, LogPosition, LogWindow};
 use crate::tui::log_selection::{LogPoint, LogSelection};
 
@@ -49,25 +52,6 @@ pub enum Focus {
     Group(usize),
 }
 
-// ---------- Editors ----------
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum EditorKind {
-    Viewport,
-    /// Gray… — unsigned integer 0..=255.
-    GrayValue,
-    /// JPEG… — local path (spaces, Unicode).
-    JpegPath,
-    /// Seek… — finite nonnegative seconds.
-    SeekSeconds,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct EditorState {
-    pub kind: EditorKind,
-    pub value: String,
-}
-
 // ---------- Effects ----------
 
 #[derive(Clone, Debug, PartialEq)]
@@ -81,32 +65,6 @@ pub enum Effect {
     Error(String),
     /// A compact status update for the footer line.
     Status(String),
-}
-
-// ---------- Buttons ----------
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum ButtonKind {
-    Viewport,
-    Diagnostic(DiagnosticPattern),
-    Application,
-    GrayEditor,
-    JpegEditor,
-    NowPlaying,
-    Live(LiveCommand),
-    SeekEditor,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Button {
-    pub label: String,
-    pub kind: ButtonKind,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Group {
-    pub title: String,
-    pub buttons: Vec<Button>,
 }
 
 /// Runtime context the app needs to decide availability.
@@ -174,139 +132,6 @@ impl TuiApp {
             header_right: "".to_string(),
             header_subtitle: "".to_string(),
         }
-    }
-
-    fn build_groups() -> Vec<Group> {
-        vec![
-            Group {
-                title: "Application".to_string(),
-                buttons: vec![
-                    Button {
-                        label: "Show UI".to_string(),
-                        kind: ButtonKind::Application,
-                    },
-                    Button {
-                        label: "Viewport: Auto".to_string(),
-                        kind: ButtonKind::Viewport,
-                    },
-                ],
-            },
-            Group {
-                title: "Diagnostic".to_string(),
-                buttons: vec![
-                    Button {
-                        label: "White".to_string(),
-                        kind: ButtonKind::Diagnostic(DiagnosticPattern::White),
-                    },
-                    Button {
-                        label: "Black".to_string(),
-                        kind: ButtonKind::Diagnostic(DiagnosticPattern::Black),
-                    },
-                    Button {
-                        label: "Horizontal".to_string(),
-                        kind: ButtonKind::Diagnostic(DiagnosticPattern::Horizontal),
-                    },
-                    Button {
-                        label: "Checkerboard".to_string(),
-                        kind: ButtonKind::Diagnostic(DiagnosticPattern::Checkerboard),
-                    },
-                    Button {
-                        label: "Border".to_string(),
-                        kind: ButtonKind::Diagnostic(DiagnosticPattern::Border),
-                    },
-                    Button {
-                        label: "Corners".to_string(),
-                        kind: ButtonKind::Diagnostic(DiagnosticPattern::Corners),
-                    },
-                ],
-            },
-            Group {
-                title: "Gray8".to_string(),
-                buttons: vec![
-                    Button {
-                        label: "Gradient".to_string(),
-                        kind: ButtonKind::Diagnostic(DiagnosticPattern::GrayGradient),
-                    },
-                    Button {
-                        label: "Bars".to_string(),
-                        kind: ButtonKind::Diagnostic(DiagnosticPattern::GrayBars),
-                    },
-                    Button {
-                        label: "Gray…".to_string(),
-                        kind: ButtonKind::GrayEditor,
-                    },
-                ],
-            },
-            Group {
-                title: "Images".to_string(),
-                buttons: vec![Button {
-                    label: "JPEG…".to_string(),
-                    kind: ButtonKind::JpegEditor,
-                }],
-            },
-            Group {
-                title: "Now Playing".to_string(),
-                buttons: vec![
-                    Button {
-                        label: "Start".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Start),
-                    },
-                    Button {
-                        label: "Stop".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Stop),
-                    },
-                    Button {
-                        label: "Status".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Status),
-                    },
-                    Button {
-                        label: "Refresh".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Refresh),
-                    },
-                    Button {
-                        label: "Snapshot".to_string(),
-                        kind: ButtonKind::NowPlaying,
-                    },
-                ],
-            },
-            Group {
-                title: "Test provider".to_string(),
-                buttons: vec![
-                    Button {
-                        label: "Play".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Play)),
-                    },
-                    Button {
-                        label: "Pause".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Pause)),
-                    },
-                    Button {
-                        label: "Next".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Next)),
-                    },
-                    Button {
-                        label: "Seek…".to_string(),
-                        kind: ButtonKind::SeekEditor,
-                    },
-                    Button {
-                        label: "Fail".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Fail)),
-                    },
-                    Button {
-                        label: "Recover".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Recover)),
-                    },
-                    Button {
-                        label: "Slow".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Slow)),
-                    },
-                    Button {
-                        label: "Normal".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Normal)),
-                    },
-                ],
-            },
-        ]
     }
 
     // ---- runtime context ----
@@ -596,112 +421,6 @@ impl TuiApp {
                 Some(Effect::Status(
                     "Enter seek position in seconds — Enter to send, Esc to cancel".to_string(),
                 ))
-            }
-        }
-    }
-
-    fn open_editor(&mut self, kind: EditorKind) {
-        self.editor = Some(EditorState {
-            kind,
-            value: String::new(),
-        });
-    }
-
-    // ---- editors ----
-
-    fn handle_editor_key(&mut self, key: TuiKey) -> Option<Effect> {
-        let editor = self.editor.as_mut().unwrap();
-        match key {
-            TuiKey::Esc => {
-                self.editor = None;
-                Some(Effect::Status("Cancelled".to_string()))
-            }
-            TuiKey::Enter => self.confirm_editor(),
-            TuiKey::Backspace => {
-                editor.value.pop();
-                None
-            }
-            TuiKey::Char(c) if !c.is_control() => {
-                editor.value.push(c);
-                None
-            }
-            _ => None,
-        }
-    }
-
-    fn confirm_editor(&mut self) -> Option<Effect> {
-        let editor = self.editor.as_ref()?;
-        let kind = editor.kind.clone();
-        let value = editor.value.trim().to_string();
-        match kind {
-            EditorKind::Viewport => {
-                self.explicit_viewport = if value.is_empty() || value.eq_ignore_ascii_case("auto") {
-                    None
-                } else {
-                    match crate::operator::parse_dimensions(&value) {
-                        Ok(dimensions) => Some(dimensions),
-                        Err(error) => return Some(Effect::Error(error)),
-                    }
-                };
-                self.editor = None;
-                Some(Effect::Status(self.viewport_label()))
-            }
-            EditorKind::GrayValue => {
-                let parsed = value.parse::<u8>();
-                let Ok(gray) = parsed else {
-                    let err_value = value.clone();
-                    self.editor = Some(EditorState {
-                        kind: EditorKind::GrayValue,
-                        value,
-                    });
-                    return Some(Effect::Error(format!(
-                        "Invalid gray value '{err_value}'; expected an integer 0 through 255"
-                    )));
-                };
-                self.editor = None;
-                let (width, height) = match self.frame_dimensions() {
-                    Some((w, h)) => (w, h),
-                    None => {
-                        return Some(Effect::Error(
-                            "No active viewport; cannot send a Gray8 frame".to_string(),
-                        ));
-                    }
-                };
-                match DiagnosticFrame::new(DiagnosticPattern::Gray(gray), width, height) {
-                    Ok(frame) => Some(Effect::Command(OperatorCommand::Frame(frame))),
-                    Err(error) => Some(Effect::Error(error)),
-                }
-            }
-            EditorKind::JpegPath => {
-                if value.is_empty() {
-                    self.editor = Some(EditorState {
-                        kind: EditorKind::JpegPath,
-                        value,
-                    });
-                    return Some(Effect::Error("JPEG path cannot be empty".to_string()));
-                }
-                self.editor = None;
-                Some(Effect::Command(OperatorCommand::Jpeg(PathBuf::from(value))))
-            }
-            EditorKind::SeekSeconds => {
-                let parsed = value
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|seconds| seconds.is_finite() && *seconds >= 0.0);
-                let Some(seconds) = parsed else {
-                    let err_value = value.clone();
-                    self.editor = Some(EditorState {
-                        kind: EditorKind::SeekSeconds,
-                        value,
-                    });
-                    return Some(Effect::Error(format!(
-                        "Invalid seek position '{err_value}'; expected finite nonnegative seconds"
-                    )));
-                };
-                self.editor = None;
-                Some(Effect::Command(OperatorCommand::LiveNowPlaying(
-                    LiveCommand::Fake(FakeChange::Seek(seconds)),
-                )))
             }
         }
     }

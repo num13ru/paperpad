@@ -6,15 +6,15 @@ mod transport;
 use super::*;
 #[cfg(target_os = "macos")]
 use crate::dispatch::Operator;
-use crate::frame_sender::{
-    ApplicationSend, AuthoritativeFrame, FrameSender, SentFrame, matching_application_viewport,
-    replace_application_frame, replace_hello_frame,
-};
 #[cfg(target_os = "macos")]
 use crate::live_now_playing::LiveNowPlaying;
 use crate::live_now_playing::ProviderKind;
 use crate::options::DEFAULT_LATENCY_LOG_FILE;
-use crate::server::CurrentConnection;
+use crate::session::frame_sender::{
+    ApplicationSend, AuthoritativeFrame, FrameSender, SentFrame, matching_application_viewport,
+    replace_application_frame, replace_hello_frame,
+};
+use crate::session::server::{self, CurrentConnection};
 use paper_protocol::{Frame, V2DecodeResult, V2Payload, decode_v2_message, decode_v2_payload};
 use paper_protocol::{
     Gray8Frame, PixelFormat, V2PixelFormats, V2PointerPhase, encode_v2_frame, v3,

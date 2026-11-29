@@ -22,13 +22,13 @@ use ratatui::crossterm::{
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
 
+use super::listener::run_listener;
 use crate::dispatch::Operator;
-use crate::frame_sender::FrameSender;
-use crate::latency;
-use crate::listener::run_listener;
 use crate::live_now_playing::{LiveNowPlaying, ProviderKind};
 use crate::options::Options;
-use crate::server::{CurrentConnection, FrameTarget, SharedStatus};
+use crate::session::frame_sender::FrameSender;
+use crate::session::server::{CurrentConnection, FrameTarget, SharedStatus};
+use crate::session::{discovery, latency};
 
 /// Bounded operator command queue between the UI and the command worker.
 pub(crate) const COMMAND_QUEUE_CAPACITY: usize = 8;
@@ -352,14 +352,14 @@ pub(crate) fn run(opts: Options) -> io::Result<()> {
     let listener = TcpListener::bind(("0.0.0.0", opts.port))?;
     listener.set_nonblocking(true)?;
     let tcp_port = listener.local_addr()?.port();
-    let discovery_socket = crate::discovery::bind_discovery_socket()?;
+    let discovery_socket = discovery::bind_discovery_socket()?;
     discovery_socket.set_read_timeout(Some(Duration::from_millis(100)))?;
     let discovery_status = status.clone();
     let discovery_worker = std::thread::Builder::new()
         .name("paperspoon-discovery".to_string())
         .spawn(move || {
             if let Err(error) =
-                crate::discovery::run_discovery_listener(discovery_socket, tcp_port, || {
+                discovery::run_discovery_listener(discovery_socket, tcp_port, || {
                     discovery_status.stopping()
                 })
             {

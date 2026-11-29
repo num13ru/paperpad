@@ -57,7 +57,7 @@ mod tests {
     use image::codecs::jpeg::JpegEncoder;
     use image::{ImageBuffer, Luma};
 
-    const EXAMPLE_JPEG: &[u8] = include_bytes!("../assets/grayscale-example.jpg");
+    const EXAMPLE_JPEG: &[u8] = include_bytes!("../../assets/grayscale-example.jpg");
 
     fn black_jpeg(width: u32, height: u32) -> Vec<u8> {
         let image = ImageBuffer::from_pixel(width, height, Luma([0_u8]));
