@@ -163,7 +163,8 @@ impl Operator {
                     }
                     let (width, height) = frame.dimensions();
                     let record = format!(
-                        "sent diagnostic frame id={} pattern={} width={width} height={height} bytes={} encode_us={} socket_write_us={} source=tui",
+                        "sent diagnostic frame id={} pattern={} width={width} height={height} \
+                         bytes={} encode_us={} socket_write_us={} source=tui",
                         sent.frame_id,
                         frame.pattern_name(),
                         sent.encoded_len,
@@ -184,7 +185,8 @@ impl Operator {
                     }
                     let sent = jpeg.sent;
                     let record = format!(
-                        "sent JPEG frame id={} path={} width={} height={} bytes={} encode_us={} socket_write_us={} source=tui",
+                        "sent JPEG frame id={} path={} width={} height={} \
+                         bytes={} encode_us={} socket_write_us={} source=tui",
                         sent.frame_id,
                         path.display(),
                         jpeg.viewport.0,
@@ -207,7 +209,8 @@ impl Operator {
                     }
                     let sent = now_playing.sent;
                     let record = format!(
-                        "sent Now Playing frame id={} width={} height={} bytes={} encode_us={} socket_write_us={} source=tui",
+                        "sent Now Playing frame id={} width={} height={} \
+                         bytes={} encode_us={} socket_write_us={} source=tui",
                         sent.frame_id,
                         now_playing.viewport.0,
                         now_playing.viewport.1,
@@ -229,7 +232,8 @@ impl Operator {
                             operator_log::error!("application viewport tracker stopped");
                         }
                         let record = format!(
-                            "sent application frame id={} width={width} height={height} bytes={} encode_us={} socket_write_us={} source=tui",
+                            "sent application frame id={} width={width} height={height} \
+                             bytes={} encode_us={} socket_write_us={} source=tui",
                             sent.frame_id,
                             sent.encoded_len,
                             sent.encode_elapsed.as_micros(),

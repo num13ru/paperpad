@@ -71,7 +71,8 @@ impl MxcfbDisplayBackend {
             .snapshot_visible()
             .context("snapshot framebuffer before MXCFB PaperPad")?;
         eprintln!(
-            "display backend=mxcfb width={} height={} bpp={} line_length={} visual={} xoffset={} yoffset={} snapshot_bytes={} remote_waveform={}",
+            "display backend=mxcfb width={} height={} bpp={} line_length={} visual={} \
+             xoffset={} yoffset={} snapshot_bytes={} remote_waveform={}",
             spec.visible_width,
             spec.visible_height,
             spec.bits_per_pixel,
@@ -133,7 +134,8 @@ impl MxcfbDisplayBackend {
         (self.wait_update)(&self.opened.file, marker)
             .context("wait for full-screen MXCFB PaperPad restoration refresh")?;
         eprintln!(
-            "mxcfb cleanup restored_snapshot_bytes={} marker={} wait_us={} ioctl_completion_proven=false visual_completion_verified=false",
+            "mxcfb cleanup restored_snapshot_bytes={} marker={} wait_us={} \
+             ioctl_completion_proven=false visual_completion_verified=false",
             snapshot.len(),
             marker,
             wait_started.elapsed().as_micros()
@@ -352,7 +354,8 @@ impl MxcfbDisplayBackend {
                 };
                 self.last_remote_update = Some((update.waveform, submitted.marker));
                 eprintln!(
-                    "mxcfb frame submitted id={} format={:?} stride={} bytes={} marker={} region=({},{} {}x{}) waveform={} receive_decode_us={} present_us={}",
+                    "mxcfb frame submitted id={} format={:?} stride={} bytes={} marker={} \
+                     region=({},{} {}x{}) waveform={} receive_decode_us={} present_us={}",
                     frame.frame_id(),
                     frame.pixel_format(),
                     frame.stride(),

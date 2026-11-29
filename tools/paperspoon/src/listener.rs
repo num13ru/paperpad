@@ -167,7 +167,8 @@ pub(crate) fn run_listener(
                         AuthoritativeFrame::NowPlaying(_) => ("nowplaying", String::new()),
                     };
                     let record = format!(
-                        "sent {kind} frame id={}{pattern} width={} height={} bytes={} encode_us={} socket_write_us={} source=hello retained={}",
+                        "sent {kind} frame id={}{pattern} width={} height={} bytes={} \
+                         encode_us={} socket_write_us={} source=hello retained={}",
                         sent.frame_id,
                         reported_viewport.0,
                         reported_viewport.1,
@@ -237,7 +238,8 @@ pub(crate) fn run_listener(
                     ) {
                         Ok(Some(sent)) => {
                             let record = format!(
-                                "sent application frame id={} width={} height={} bytes={} encode_us={} socket_write_us={} source=viewport_changed",
+                                "sent application frame id={} width={} height={} bytes={} \
+                                 encode_us={} socket_write_us={} source=viewport_changed",
                                 sent.frame_id,
                                 reported_viewport.0,
                                 reported_viewport.1,
@@ -327,7 +329,9 @@ pub(crate) fn run_listener(
                             ),
                         );
                         let feedback_record = format!(
-                            "sent application frame id={} width={} height={} bytes={} encode_us={} socket_write_us={} source=pointer {correlation} state={visual_state}",
+                            "sent application frame id={} width={} height={} bytes={} \
+                             encode_us={} socket_write_us={} \
+                             source=pointer {correlation} state={visual_state}",
                             sent.frame_id,
                             reported_viewport.0,
                             reported_viewport.1,

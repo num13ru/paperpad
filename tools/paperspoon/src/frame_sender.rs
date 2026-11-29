@@ -458,7 +458,10 @@ impl FrameSender {
                 self.frame_target(PixelFormat::Mono1)
                     .is_ok_and(|target| expected.is_same(&target))
             })
-            && matches!(state.authoritative.as_ref(), Some(AuthoritativeFrame::Application { viewport: current }) if *current == viewport)
+            && matches!(
+                state.authoritative.as_ref(),
+                Some(AuthoritativeFrame::Application { viewport: current }) if *current == viewport
+            )
             && state.last_application_frame.as_ref() == Some(&candidate)
         {
             return Ok(ApplicationSend::Unchanged);

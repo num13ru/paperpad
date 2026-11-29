@@ -256,7 +256,8 @@ pub(crate) fn validate_inputs(
     let maximum_gray8_pixels = (V2_MAX_PAYLOAD_LEN - V2_FRAME_PREFIX_LEN) as u64;
     if gray8_pixels > maximum_gray8_pixels {
         return Err(ConnectionError::InvalidInput(format!(
-            "PPFB viewport {viewport_width}x{viewport_height} needs {gray8_pixels} Gray8 bytes, exceeding the frame limit of {maximum_gray8_pixels}"
+            "PPFB viewport {viewport_width}x{viewport_height} needs {gray8_pixels} Gray8 bytes, \
+             exceeding the frame limit of {maximum_gray8_pixels}"
         )));
     }
     if connect_timeout.is_zero() {

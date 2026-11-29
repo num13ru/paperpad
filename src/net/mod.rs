@@ -529,7 +529,8 @@ fn read_v3_frame(
         "frame_received",
         None,
         &format!(
-            ",\"frame_id\":{},\"receive_decode_us\":{},\"encoding\":\"{:?}\",\"wire_bytes\":{},\"raw_bytes\":{},\"decode_us\":{},\"validation_us\":{}",
+            ",\"frame_id\":{},\"receive_decode_us\":{},\"encoding\":\"{:?}\",\"wire_bytes\":{},\
+             \"raw_bytes\":{},\"decode_us\":{},\"validation_us\":{}",
             received.id,
             receive_decode_elapsed.as_micros(),
             received.encoding,

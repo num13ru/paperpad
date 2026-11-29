@@ -516,7 +516,8 @@ impl ReceiveDiagnostics {
         }
         let raw = frame.frame().pixels().len();
         eprintln!(
-            "PaperView frame={} encoding={:?} raw_bytes={raw} wire_bytes={} wire_pct={:.2} decode_us={} receive_Bps={:.0} receive_fps={:.2}",
+            "PaperView frame={} encoding={:?} raw_bytes={raw} wire_bytes={} wire_pct={:.2} \
+             decode_us={} receive_Bps={:.0} receive_fps={:.2}",
             frame.frame_id(),
             frame.encoding,
             frame.wire_bytes,

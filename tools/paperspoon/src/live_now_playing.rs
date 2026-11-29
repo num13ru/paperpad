@@ -821,10 +821,20 @@ fn render_loop(shared: &Shared, frames: &FrameSender, interval: Duration) {
                 mark_visible(shared, target_revision, &playback);
                 last_sent = Some((target_revision, frame));
                 shared.log(&format!(
-                    "sent live nowplaying frame id={} width={} height={} bytes={} changed_pixels={} dirty_area={} coalesced={} unchanged={} render_us={} encode_us={} socket_write_us={}",
-                    sent.frame_id, target.viewport().0, target.viewport().1, sent.encoded_len, changed,
-                    dirty_area, coalesced, unchanged,
-                    render_time.as_micros(), sent.encode_elapsed.as_micros(), sent.socket_write_elapsed.as_micros(),
+                    "sent live nowplaying frame id={} width={} height={} bytes={} \
+                     changed_pixels={} dirty_area={} coalesced={} unchanged={} \
+                     render_us={} encode_us={} socket_write_us={}",
+                    sent.frame_id,
+                    target.viewport().0,
+                    target.viewport().1,
+                    sent.encoded_len,
+                    changed,
+                    dirty_area,
+                    coalesced,
+                    unchanged,
+                    render_time.as_micros(),
+                    sent.encode_elapsed.as_micros(),
+                    sent.socket_write_elapsed.as_micros(),
                 ));
                 coalesced = 0;
                 unchanged = 0;

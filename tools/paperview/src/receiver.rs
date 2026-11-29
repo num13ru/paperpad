@@ -119,7 +119,8 @@ impl fmt::Display for FrameReadError {
                 actual_height,
             } => write!(
                 formatter,
-                "frame viewport {actual_width}x{actual_height} does not match negotiated {expected_width}x{expected_height}"
+                "frame viewport {actual_width}x{actual_height} does not match negotiated \
+                 {expected_width}x{expected_height}"
             ),
             Self::Frame(error) => write!(formatter, "could not own validated PPFB frame: {error}"),
         }

@@ -210,7 +210,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     ];
 
     println!(
-        "profile\tpx\tfont_bytes\tinit_us\tcold_us\twarm_mean_us\tglyphs\tmissing\tmax_line_px\tiiii_px\twwww_px\tav_kern_px\tcache_entries\trepeatable"
+        "profile\tpx\tfont_bytes\tinit_us\tcold_us\twarm_mean_us\tglyphs\tmissing\t\
+         max_line_px\tiiii_px\twwww_px\tav_kern_px\tcache_entries\trepeatable"
     );
     for profile in profiles {
         for &font_size in profile.font_sizes {

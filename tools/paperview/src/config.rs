@@ -182,7 +182,8 @@ fn parse_viewport(value: &str) -> Result<(u16, u16), String> {
     let maximum_gray8_pixels = (V2_MAX_PAYLOAD_LEN - V2_FRAME_PREFIX_LEN) as u64;
     if gray8_pixels > maximum_gray8_pixels {
         return Err(format!(
-            "--viewport {value:?} needs {gray8_pixels} Gray8 bytes, exceeding the PPFB v2 frame limit of {maximum_gray8_pixels}"
+            "--viewport {value:?} needs {gray8_pixels} Gray8 bytes, \
+             exceeding the PPFB v2 frame limit of {maximum_gray8_pixels}"
         ));
     }
     Ok((width, height))
