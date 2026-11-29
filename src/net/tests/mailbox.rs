@@ -70,11 +70,9 @@ fn mismatched_frame_does_not_replace_valid_pending_frame() {
     assert_eq!(
         mailbox
             .publish(received_frame(4, 8, 1, vec![0x00]))
-            .expect_err("mismatched frame"),
-        FrameDimensionMismatch {
-            expected: (8, 2),
-            actual: (8, 1),
-        }
+            .expect_err("mismatched frame")
+            .to_string(),
+        "frame dimensions 8x1 do not match remote viewport 8x2"
     );
     assert_eq!(mailbox.take().expect("original frame").frame_id(), 3);
 }
@@ -147,16 +145,7 @@ fn v3_paced_stream_keeps_only_the_latest_frame_for_a_stalled_display() {
     }
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
-        if paperspoon
-            .frames
-            .state
-            .lock()
-            .unwrap()
-            .pending
-            .as_ref()
-            .map(ReceivedFrame::frame_id)
-            == Some(FINAL_ID)
-        {
+        if paperspoon.frames.pending_frame_id() == Some(FINAL_ID) {
             break;
         }
         assert!(Instant::now() < deadline, "the latest frame did not arrive");

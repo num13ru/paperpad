@@ -3,14 +3,23 @@ mod reconnect;
 mod startup;
 mod wire;
 
+use super::frames::{read_inbound_frame, read_v2_frame, read_v3_frame};
+use super::startup::{TCP_WRITE_TIMEOUT, connect_stream, paperspoon_addr, write_hello};
 use super::*;
 #[cfg(target_os = "linux")]
 use crate::runtime_wait::RuntimeWait;
-use std::io::Cursor;
+use paper_protocol::{
+    V2_HEADER_LEN, V2DecodeResult, V2Hello, V2MessageType, V2Payload, V2PixelFormat,
+    decode_v2_message, decode_v2_payload,
+};
+use std::io::{self, BufReader, Cursor, Read};
+use std::net::{Shutdown, SocketAddr, TcpStream};
 #[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 #[cfg(target_os = "linux")]
 use std::os::unix::net::UnixStream;
+use std::sync::mpsc;
+use std::time::Instant;
 
 const TEST_VIEWPORT: (u16, u16) = (1272, 1624);
 

@@ -1,5 +1,9 @@
-use super::super::v2::{V2DecodeResult, decode_v2_message};
+use super::super::v2_frame::{GRAY8_FORMAT_VALUE, MONO1_FORMAT_VALUE};
 use super::*;
+use crate::framebuffer::{Frame, Gray8Frame, Gray8FrameError, Mono1Frame, Mono1FrameError};
+use crate::{
+    V2_FRAME_PREFIX_LEN, V2_HEADER_LEN, V2DecodeResult, decode_v2_message, encode_v2_frame,
+};
 
 fn typed_payload(encoded: &[u8]) -> Result<V2Payload<'_>, V2PayloadError> {
     let V2DecodeResult::Complete { message, consumed } =

@@ -1,9 +1,9 @@
 use super::*;
 
-const HELLO: &[u8] = include_bytes!("../../tests/fixtures/v3-hello.bin");
-const ACK: &[u8] = include_bytes!("../../tests/fixtures/v3-ack.bin");
-const RAW: &[u8] = include_bytes!("../../tests/fixtures/v3-mono1-raw.bin");
-const ZSTD: &[u8] = include_bytes!("../../tests/fixtures/v3-gray8-zstd.bin");
+const HELLO: &[u8] = include_bytes!("../../../tests/fixtures/v3-hello.bin");
+const ACK: &[u8] = include_bytes!("../../../tests/fixtures/v3-ack.bin");
+const RAW: &[u8] = include_bytes!("../../../tests/fixtures/v3-mono1-raw.bin");
+const ZSTD: &[u8] = include_bytes!("../../../tests/fixtures/v3-gray8-zstd.bin");
 
 fn header_and_body(message: &[u8]) -> (Header, &[u8]) {
     let (header, body) = message.split_at(HEADER_LEN);

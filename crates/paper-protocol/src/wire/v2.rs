@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::framebuffer::{Gray8FrameError, Mono1FrameError};
+
 /// Binary protocol marker at the start of every v2 message.
 pub const V2_MAGIC: [u8; 4] = *b"PPFB";
 /// Current binary protocol version.
@@ -236,6 +238,98 @@ pub fn decode_v2_message(input: &[u8]) -> Result<V2DecodeResult<'_>, V2DecodeErr
         },
         consumed,
     })
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum V2PayloadError {
+    InvalidLength {
+        message_type: V2MessageType,
+        expected: usize,
+        actual: usize,
+    },
+    TruncatedFrameMetadata {
+        minimum: usize,
+        actual: usize,
+    },
+    HelloVersion(u8),
+    UnsupportedPixelFormatMask(u8),
+    UnsupportedPixelFormat(u8),
+    NonZeroReserved {
+        message_type: V2MessageType,
+        value: u32,
+    },
+    Mono1(Mono1FrameError),
+    Gray8(Gray8FrameError),
+}
+
+impl fmt::Display for V2PayloadError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidLength {
+                message_type,
+                expected,
+                actual,
+            } => write!(
+                formatter,
+                "{message_type:?} payload must be {expected} bytes, got {actual}"
+            ),
+            Self::TruncatedFrameMetadata { minimum, actual } => write!(
+                formatter,
+                "Frame payload needs at least {minimum} metadata bytes, got {actual}"
+            ),
+            Self::HelloVersion(version) => {
+                write!(formatter, "Hello advertises unsupported version {version}")
+            }
+            Self::UnsupportedPixelFormatMask(mask) => {
+                write!(
+                    formatter,
+                    "Hello has unsupported pixel-format mask 0x{mask:02x}"
+                )
+            }
+            Self::UnsupportedPixelFormat(pixel_format) => {
+                write!(
+                    formatter,
+                    "Frame has unsupported pixel format {pixel_format}"
+                )
+            }
+            Self::NonZeroReserved {
+                message_type,
+                value,
+            } => write!(
+                formatter,
+                "{message_type:?} reserved payload bytes must be zero, got 0x{value:x}"
+            ),
+            Self::Mono1(error) => write!(formatter, "invalid Mono1 frame payload: {error}"),
+            Self::Gray8(error) => write!(formatter, "invalid Gray8 frame payload: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for V2PayloadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Mono1(error) => Some(error),
+            Self::Gray8(error) => Some(error),
+            Self::InvalidLength { .. }
+            | Self::TruncatedFrameMetadata { .. }
+            | Self::HelloVersion(_)
+            | Self::UnsupportedPixelFormatMask(_)
+            | Self::UnsupportedPixelFormat(_)
+            | Self::NonZeroReserved { .. } => None,
+        }
+    }
+}
+
+impl From<Mono1FrameError> for V2PayloadError {
+    fn from(error: Mono1FrameError) -> Self {
+        Self::Mono1(error)
+    }
+}
+
+impl From<Gray8FrameError> for V2PayloadError {
+    fn from(error: Gray8FrameError) -> Self {
+        Self::Gray8(error)
+    }
 }
 
 #[cfg(test)]
