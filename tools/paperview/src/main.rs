@@ -1,4 +1,5 @@
 mod config;
+mod network_state;
 
 use std::env;
 use std::error::Error;
@@ -8,18 +9,13 @@ use std::process::ExitCode;
 use std::rc::Rc;
 
 use config::{Options, ParseOutcome};
+use network_state::NetworkState;
 use paper_protocol::V2PointerPhase;
-use paperview::export::{export_source_png, source_png_filename};
-use paperview::framebuffer::{ConversionError, PresentationBuffer, convert_frame};
 use paperview::input::PointerContact;
-use paperview::receiver::ReceivedFrame;
 use paperview::viewport::{
-    LETTERBOX_RGB, PAN_STEP_SOURCE_PIXELS, SourcePoint, ViewMode, ViewportState, ZoomLevel,
-    map_target_to_source, render_view,
+    PAN_STEP_SOURCE_PIXELS, SourcePoint, ViewMode, ViewportState, ZoomLevel, map_target_to_source,
 };
-use paperview::worker::{
-    ConnectionStatus, WorkerConfig, WorkerHandle, WorkerUpdates, start_worker,
-};
+use paperview::worker::{ConnectionStatus, WorkerConfig, WorkerHandle, start_worker};
 use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
@@ -33,61 +29,6 @@ type PreviewSurface = Surface<Rc<Window>, Rc<Window>>;
 #[derive(Clone, Copy, Debug)]
 enum UserEvent {
     NetworkWake,
-}
-
-struct NetworkState {
-    target_label: String,
-    status: ConnectionStatus,
-    last_frame: Option<ReceivedFrame>,
-    presentation: Option<PresentationBuffer>,
-}
-
-impl NetworkState {
-    fn new(target_label: String) -> Self {
-        Self {
-            target_label,
-            status: ConnectionStatus::Connecting,
-            last_frame: None,
-            presentation: None,
-        }
-    }
-
-    fn apply(&mut self, updates: WorkerUpdates) -> Result<bool, ConversionError> {
-        if let Some(status) = updates.status {
-            self.status = status;
-        }
-        if let Some(frame) = updates.frame {
-            if let Some(presentation) = self.presentation.as_mut() {
-                presentation.update_from_frame(frame.frame())?;
-            } else {
-                self.presentation = Some(convert_frame(frame.frame())?);
-            }
-            self.last_frame = Some(frame);
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    fn title(&self, view_label: &str) -> String {
-        let status = match self.status {
-            ConnectionStatus::Connecting => "connecting",
-            ConnectionStatus::Connected => "connected",
-            ConnectionStatus::Disconnected => "disconnected",
-            ConnectionStatus::Error(_) => "error",
-            ConnectionStatus::Stopped => "stopped",
-        };
-        let frame = self.last_frame.as_ref().map_or_else(String::new, |frame| {
-            format!(
-                " — frame {} {:?}",
-                frame.frame_id(),
-                frame.frame().pixel_format()
-            )
-        });
-        format!(
-            "PaperView — {status}{frame} — view {view_label} — {}",
-            self.target_label
-        )
-    }
 }
 
 struct PreviewApp {
@@ -224,11 +165,7 @@ impl PreviewApp {
         ) {
             self.pointer_contact.clear();
         }
-        let previous_dimensions = self
-            .network_state
-            .presentation
-            .as_ref()
-            .map(|frame| (u32::from(frame.width()), u32::from(frame.height())));
+        let previous_dimensions = self.network_state.frame_dimensions();
         match updates.status.as_ref() {
             Some(ConnectionStatus::Connected) => self.last_logged_connection_error = None,
             Some(ConnectionStatus::Error(error))
@@ -248,7 +185,7 @@ impl PreviewApp {
         };
         if frame_changed {
             let (source_width, source_height, target_width, target_height) = self.view_geometry();
-            if previous_dimensions != Some((source_width, source_height)) {
+            if previous_dimensions != self.network_state.frame_dimensions() {
                 self.cancel_pointer();
                 self.viewport
                     .center(source_width, source_height, target_width, target_height);
@@ -266,31 +203,31 @@ impl PreviewApp {
     }
 
     fn view_geometry(&self) -> (u32, u32, u32, u32) {
-        let (source_width, source_height) = self
-            .network_state
-            .presentation
-            .as_ref()
-            .map_or((0, 0), |frame| {
-                (u32::from(frame.width()), u32::from(frame.height()))
-            });
+        let (source_width, source_height) =
+            self.network_state.frame_dimensions().unwrap_or_default();
         let (target_width, target_height) = self.window.as_ref().map_or((0, 0), |window| {
             let size = window.inner_size();
             (size.width, size.height)
         });
-        (source_width, source_height, target_width, target_height)
+        (
+            source_width.into(),
+            source_height.into(),
+            target_width,
+            target_height,
+        )
     }
 
     fn pointer_point(&self) -> Option<SourcePoint> {
-        if !self.interactive || self.network_state.status != ConnectionStatus::Connected {
+        if !self.interactive || !self.network_state.is_connected() {
             return None;
         }
-        let presentation = self.network_state.presentation.as_ref()?;
+        let (source_width, source_height) = self.network_state.frame_dimensions()?;
         let position = self.cursor_position?;
         let size = self.window.as_ref()?.inner_size();
         map_target_to_source(
             self.viewport,
-            presentation.width(),
-            presentation.height(),
+            source_width,
+            source_height,
             size.width,
             size.height,
             position.x,
@@ -447,36 +384,20 @@ impl PreviewApp {
             eprintln!("paperview: source PNG export is disabled; restart with --save-dir DIR");
             return;
         };
-        let Some(frame) = self.network_state.last_frame.as_ref() else {
-            eprintln!("paperview: cannot save source PNG before a valid frame is received");
-            return;
-        };
-        let path = directory.join(source_png_filename(frame.frame_id(), frame.frame()));
-        match export_source_png(frame.frame(), &path) {
-            Ok(()) => eprintln!(
-                "paperview: saved source frame {} to {}",
-                frame.frame_id(),
-                path.display()
-            ),
-            Err(error) => eprintln!(
-                "paperview: could not save source frame {}: {error}",
-                frame.frame_id()
-            ),
-        }
+        self.network_state.save_source_frame(directory);
     }
 
     fn handle_view_resize(&mut self, target_width: u32, target_height: u32) {
         self.cancel_pointer();
-        let (source_width, source_height) = self
-            .network_state
-            .presentation
-            .as_ref()
-            .map_or((0, 0), |frame| {
-                (u32::from(frame.width()), u32::from(frame.height()))
-            });
+        let (source_width, source_height) =
+            self.network_state.frame_dimensions().unwrap_or_default();
         if target_width != 0 && target_height != 0 {
-            self.viewport
-                .clamp(source_width, source_height, target_width, target_height);
+            self.viewport.clamp(
+                source_width.into(),
+                source_height.into(),
+                target_width,
+                target_height,
+            );
         }
         if let Some(window) = self.window.as_ref() {
             self.update_window_title();
@@ -509,19 +430,12 @@ impl PreviewApp {
                 return;
             }
         };
-        if let Some(presentation) = self.network_state.presentation.as_ref() {
-            if let Err(error) = render_view(
-                self.viewport,
-                presentation,
-                width.get(),
-                height.get(),
-                &mut buffer,
-            ) {
-                self.fail(event_loop, format!("could not render frame: {error}"));
-                return;
-            }
-        } else {
-            buffer.fill(LETTERBOX_RGB);
+        if let Err(error) =
+            self.network_state
+                .draw(self.viewport, width.get(), height.get(), &mut buffer)
+        {
+            self.fail(event_loop, format!("could not render frame: {error}"));
+            return;
         }
         if let Err(error) = buffer.present() {
             self.fail(
@@ -628,71 +542,5 @@ fn main() -> ExitCode {
             eprintln!("paperview: {error}");
             ExitCode::FAILURE
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::io::Cursor;
-
-    use paper_protocol::{Gray8Frame, encode_v2_frame};
-    use paperview::receiver::read_next_frame;
-
-    use super::*;
-
-    fn received_frame(frame_id: u64) -> ReceivedFrame {
-        let frame = Gray8Frame::new(2, 2, vec![128; 4]).expect("valid Gray8 frame");
-        let encoded = encode_v2_frame(frame_id, &frame).expect("encode frame");
-        read_next_frame(&mut Cursor::new(encoded), 2, 2)
-            .expect("read frame")
-            .expect("frame present")
-    }
-
-    #[test]
-    fn network_state_retains_last_frame_across_errors_without_claiming_display() {
-        let mut state = NetworkState::new("test endpoint".to_string());
-        assert!(
-            state
-                .apply(WorkerUpdates {
-                    status: Some(ConnectionStatus::Connected),
-                    frame: Some(received_frame(7)),
-                })
-                .expect("convert frame")
-        );
-        assert_eq!(
-            state.last_frame.as_ref().map(ReceivedFrame::frame_id),
-            Some(7)
-        );
-        assert!(state.title("fit").contains("connected"));
-        assert!(state.title("fit").contains("frame 7 Gray8"));
-        assert!(state.presentation.is_some());
-
-        assert!(
-            state
-                .apply(WorkerUpdates {
-                    status: None,
-                    frame: Some(received_frame(8)),
-                })
-                .expect("reuse presentation buffer")
-        );
-        assert_eq!(
-            state.last_frame.as_ref().map(ReceivedFrame::frame_id),
-            Some(8)
-        );
-
-        assert!(
-            !state
-                .apply(WorkerUpdates {
-                    status: Some(ConnectionStatus::Error("connection lost".to_string())),
-                    frame: None,
-                })
-                .expect("status-only update")
-        );
-        assert_eq!(
-            state.last_frame.as_ref().map(ReceivedFrame::frame_id),
-            Some(8)
-        );
-        assert!(state.title("fit").contains("error"));
-        assert!(state.presentation.is_some());
     }
 }
