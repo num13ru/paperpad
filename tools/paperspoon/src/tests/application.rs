@@ -1,0 +1,493 @@
+use super::*;
+
+#[test]
+fn matching_hello_resends_retained_diagnostic_with_fresh_id() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
+    let current = CurrentConnection::default();
+    let frame_sender = FrameSender::new(current.clone());
+    let mut ui = ApplicationUi::default();
+    let (token, mut first_peer) = install_connection(&listener, &current);
+    let border = diagnostic(DiagnosticPattern::Border, 9, 9);
+
+    let first_sent = frame_sender
+        .send_diagnostic(border)
+        .expect("send border")
+        .expect("active connection");
+    let first = read_sent_frame(&mut first_peer, first_sent);
+    assert_eq!(first.0, 1);
+    assert_eq!(first.1, (9, 9));
+    assert_eq!(first_sent.application_viewport, None);
+
+    assert!(current.clear_if_current(&token));
+    assert_eq!(
+        frame_sender
+            .send_diagnostic(diagnostic(DiagnosticPattern::Checkerboard, 9, 9))
+            .expect("no-connection send"),
+        None
+    );
+    frame_sender
+        .send_application(&ui, (0, 9))
+        .expect_err("failed encoding must not replace retained frame");
+
+    let broken_client = TcpStream::connect(listener.local_addr().expect("listener address"))
+        .expect("connect broken client");
+    let (broken_peer, _) = listener.accept().expect("accept broken client");
+    current
+        .install(&broken_client)
+        .expect("install broken connection");
+    broken_client
+        .shutdown(Shutdown::Both)
+        .expect("shut down broken connection");
+    drop(broken_peer);
+    frame_sender
+        .send_diagnostic(diagnostic(DiagnosticPattern::Checkerboard, 9, 9))
+        .expect_err("failed write must not replace retained frame");
+
+    let (_token, mut second_peer) = install_connection(&listener, &current);
+    let mut input = ApplicationInput::default();
+    let mut rendered_viewport = Some((9, 9));
+    let resent = replace_hello_frame(
+        &frame_sender,
+        &mut ui,
+        &mut input,
+        &mut rendered_viewport,
+        (9, 9),
+        V2PixelFormats::MONO1,
+    )
+    .expect("resend retained frame")
+    .expect("active replacement connection");
+    let second = read_sent_frame(&mut second_peer, resent.sent);
+
+    assert!(resent.retained);
+    assert_eq!(resent.sent.application_viewport, None);
+    assert!(!input.is_active());
+    assert_eq!(rendered_viewport, None);
+    assert_eq!(second.0, 2);
+    assert_eq!(second.1, first.1);
+    assert_eq!(second.2, first.2);
+}
+
+#[test]
+fn matching_hello_resends_application_and_enables_input() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
+    let current = CurrentConnection::default();
+    let frame_sender = FrameSender::new(current.clone());
+    let mut ui = ApplicationUi::default();
+    let (token, mut first_peer) = install_connection(&listener, &current);
+
+    let first_sent = frame_sender
+        .send_application(&ui, (128, 128))
+        .expect("send application");
+    let ApplicationSend::Sent(first_sent) = first_sent else {
+        panic!("expected application frame on active connection");
+    };
+    let first = read_sent_frame(&mut first_peer, first_sent);
+    assert!(current.clear_if_current(&token));
+
+    let (_token, mut second_peer) = install_connection(&listener, &current);
+    let mut input = ApplicationInput::default();
+    let mut rendered_viewport = None;
+    let resent = replace_hello_frame(
+        &frame_sender,
+        &mut ui,
+        &mut input,
+        &mut rendered_viewport,
+        (128, 128),
+        V2PixelFormats::MONO1,
+    )
+    .expect("resend retained application")
+    .expect("active replacement connection");
+    let second = read_sent_frame(&mut second_peer, resent.sent);
+
+    assert!(resent.retained);
+    assert_eq!(resent.sent.application_viewport, Some((128, 128)));
+    assert!(input.is_active());
+    assert_eq!(rendered_viewport, Some((128, 128)));
+    assert_eq!(second.0, 2);
+    assert_eq!(second.1, first.1);
+    assert_eq!(second.2, first.2);
+}
+
+#[test]
+fn mismatched_hello_replaces_retained_frame_with_default_application() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
+    let current = CurrentConnection::default();
+    let frame_sender = FrameSender::new(current.clone());
+    let mut ui = ApplicationUi::default();
+    let (token, mut first_peer) = install_connection(&listener, &current);
+
+    let first_sent = frame_sender
+        .send_diagnostic(diagnostic(DiagnosticPattern::Border, 9, 9))
+        .expect("send diagnostic")
+        .expect("active connection");
+    let _ = read_sent_frame(&mut first_peer, first_sent);
+    assert!(current.clear_if_current(&token));
+
+    let (_token, mut second_peer) = install_connection(&listener, &current);
+    let mut input = ApplicationInput::default();
+    let mut rendered_viewport = None;
+    let replacement = replace_hello_frame(
+        &frame_sender,
+        &mut ui,
+        &mut input,
+        &mut rendered_viewport,
+        (128, 128),
+        V2PixelFormats::MONO1,
+    )
+    .expect("render fallback application")
+    .expect("active replacement connection");
+    let decoded = read_sent_frame(&mut second_peer, replacement.sent);
+
+    assert!(!replacement.retained);
+    assert_eq!(replacement.sent.application_viewport, Some((128, 128)));
+    assert!(input.is_active());
+    assert_eq!(rendered_viewport, Some((128, 128)));
+    assert_eq!(decoded.0, 2);
+    assert_eq!(decoded.1, (128, 128));
+}
+
+#[test]
+fn application_frame_replacement_tracks_only_successful_send() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
+    let client = TcpStream::connect(listener.local_addr().expect("listener address"))
+        .expect("connect client");
+    let (mut peer, _) = listener.accept().expect("accept client");
+    let current = CurrentConnection::default();
+    current.install(&client).expect("install connection");
+    let frame_sender = FrameSender::new(current);
+    let mut ui = ApplicationUi::default();
+    let mut input = ApplicationInput::default();
+    let mut rendered_viewport = None;
+
+    let sent = replace_application_frame(
+        &frame_sender,
+        &mut ui,
+        &mut input,
+        &mut rendered_viewport,
+        (128, 128),
+    )
+    .expect("send application frame")
+    .expect("active connection");
+    assert!(input.is_active());
+    assert_eq!(rendered_viewport, Some((128, 128)));
+    let mut encoded = vec![0; sent.encoded_len];
+    peer.read_exact(&mut encoded).expect("read encoded frame");
+    let V2DecodeResult::Complete { message, consumed } =
+        decode_v2_message(&encoded).expect("decode frame")
+    else {
+        panic!("complete frame expected");
+    };
+    assert_eq!(consumed, sent.encoded_len);
+    let V2Payload::Frame(frame) = decode_v2_payload(message).expect("typed frame") else {
+        panic!("frame payload expected");
+    };
+    assert_eq!(frame.frame_id(), 1);
+    assert_eq!((frame.width(), frame.height()), (128, 128));
+
+    replace_application_frame(
+        &frame_sender,
+        &mut ui,
+        &mut input,
+        &mut rendered_viewport,
+        (0, 128),
+    )
+    .expect_err("zero-width replacement must fail");
+    assert!(!input.is_active());
+    assert_eq!(rendered_viewport, None);
+}
+
+#[test]
+fn pointer_visual_transitions_send_pressed_then_restored_frames() {
+    const VIEWPORT: (u16, u16) = (300, 500);
+    const POINTER: (u16, u16) = (30, 70);
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
+    let current = CurrentConnection::default();
+    let frame_sender = FrameSender::new(current.clone());
+    let (_token, mut peer) = install_connection(&listener, &current);
+    let mut ui = ApplicationUi::default();
+    let mut input = ApplicationInput::default();
+    assert!(!input.set_viewport(&mut ui, Some(VIEWPORT)));
+
+    let ApplicationSend::Sent(initial) = frame_sender
+        .send_application(&ui, VIEWPORT)
+        .expect("initial application frame")
+    else {
+        panic!("initial application frame must be sent");
+    };
+    let (initial_id, initial_frame) = read_sent_owned_frame(&mut peer, initial);
+    let Frame::Mono1(initial_frame) = initial_frame else {
+        panic!("Mono1 application frame expected");
+    };
+    assert_eq!(initial_id, 1);
+    assert_eq!(
+        initial_frame.pixel(POINTER.0, POINTER.1),
+        Some(paper_protocol::Mono1Pixel::White)
+    );
+
+    let pressed = input.handle_pointer(
+        &mut ui,
+        paper_protocol::V2Pointer::new(V2PointerPhase::Down, POINTER.0, POINTER.1),
+    );
+    assert_eq!(pressed.activation, None);
+    assert_eq!(pressed.pressed_button, Some(1));
+    assert!(pressed.visual_changed);
+    let ApplicationSend::Sent(pressed_send) = frame_sender
+        .send_application(&ui, VIEWPORT)
+        .expect("pressed application frame")
+    else {
+        panic!("pressed application frame must be sent");
+    };
+    let (pressed_id, pressed_frame) = read_sent_owned_frame(&mut peer, pressed_send);
+    let Frame::Mono1(pressed_frame) = pressed_frame else {
+        panic!("Mono1 pressed frame expected");
+    };
+    assert_eq!(pressed_id, 2);
+    assert_eq!(
+        pressed_frame.pixel(POINTER.0, POINTER.1),
+        Some(paper_protocol::Mono1Pixel::Black)
+    );
+
+    let released = input.handle_pointer(
+        &mut ui,
+        paper_protocol::V2Pointer::new(V2PointerPhase::Up, POINTER.0, POINTER.1),
+    );
+    assert_eq!(
+        released.activation,
+        Some(paperspoon::application_input::ApplicationActivation {
+            button_id: 1,
+            action_id: "media.play_pause",
+        })
+    );
+    assert_eq!(released.pressed_button, None);
+    assert!(released.visual_changed);
+    let ApplicationSend::Sent(restored_send) = frame_sender
+        .send_application(&ui, VIEWPORT)
+        .expect("restored application frame")
+    else {
+        panic!("restored application frame must be sent");
+    };
+    let (restored_id, restored_frame) = read_sent_owned_frame(&mut peer, restored_send);
+    let Frame::Mono1(restored_frame) = restored_frame else {
+        panic!("Mono1 restored frame expected");
+    };
+    assert_eq!(restored_id, 3);
+    assert_eq!(restored_frame.pixels(), initial_frame.pixels());
+}
+
+#[test]
+fn unchanged_application_pixels_skip_without_consuming_an_id() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
+    let current = CurrentConnection::default();
+    let frame_sender = FrameSender::new(current.clone());
+    let (_token, mut peer) = install_connection(&listener, &current);
+    let mut ui = ApplicationUi::default();
+
+    let ApplicationSend::Sent(first) = frame_sender
+        .send_application(&ui, (128, 128))
+        .expect("first application render")
+    else {
+        panic!("first application frame must be sent");
+    };
+    let first_pixels = read_sent_frame(&mut peer, first).2;
+    peer.set_nonblocking(true).expect("nonblocking peer");
+    assert!(matches!(
+        frame_sender.send_application(&ui, (128, 128)),
+        Ok(ApplicationSend::Unchanged)
+    ));
+    assert_eq!(
+        peer.read(&mut [0; 1])
+            .expect_err("no duplicate frame")
+            .kind(),
+        io::ErrorKind::WouldBlock
+    );
+    assert_eq!(
+        frame_sender
+            .state
+            .lock()
+            .expect("frame sender lock")
+            .next_frame_id,
+        2
+    );
+    peer.set_nonblocking(false).expect("blocking peer");
+
+    ui.set_status("ready");
+    let ApplicationSend::Sent(changed) = frame_sender
+        .send_application(&ui, (128, 128))
+        .expect("changed application render")
+    else {
+        panic!("changed application frame must be sent");
+    };
+    assert_eq!(changed.frame_id, 2);
+    assert_ne!(read_sent_frame(&mut peer, changed).2, first_pixels);
+}
+
+#[test]
+fn application_render_failure_preserves_authoritative_frame_and_id() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
+    let current = CurrentConnection::default();
+    let frame_sender = FrameSender::new(current.clone());
+    let (_token, mut peer) = install_connection(&listener, &current);
+    let mut ui = ApplicationUi::default();
+
+    let ApplicationSend::Sent(first) = frame_sender
+        .send_application(&ui, (128, 128))
+        .expect("first application render")
+    else {
+        panic!("first application frame must be sent");
+    };
+    read_sent_frame(&mut peer, first);
+    let baseline = {
+        let state = frame_sender.state.lock().expect("frame sender lock");
+        (
+            state.next_frame_id,
+            state.authoritative.clone(),
+            state.last_application_frame.clone(),
+        )
+    };
+
+    peer.set_nonblocking(true).expect("nonblocking peer");
+    ui.set_status("unsupported 😀");
+    let error = frame_sender
+        .send_application(&ui, (128, 128))
+        .expect_err("unsupported glyph must reject replacement frame");
+    assert!(error.contains("Status"));
+    assert!(error.contains("no bundled glyph"));
+    assert_eq!(
+        peer.read(&mut [0; 1])
+            .expect_err("render failure must not write a frame")
+            .kind(),
+        io::ErrorKind::WouldBlock
+    );
+
+    let state = frame_sender.state.lock().expect("frame sender lock");
+    assert_eq!(state.next_frame_id, baseline.0);
+    assert_eq!(state.authoritative, baseline.1);
+    assert_eq!(state.last_application_frame, baseline.2);
+}
+
+#[test]
+fn viewport_change_and_diagnostic_switch_force_application_frames() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
+    let current = CurrentConnection::default();
+    let frame_sender = FrameSender::new(current.clone());
+    let (_token, mut peer) = install_connection(&listener, &current);
+    let ui = ApplicationUi::default();
+
+    let ApplicationSend::Sent(first) = frame_sender
+        .send_application(&ui, (128, 128))
+        .expect("first application frame")
+    else {
+        panic!("first application frame must be sent");
+    };
+    read_sent_frame(&mut peer, first);
+
+    let resized = frame_sender
+        .send_application_for_viewport_change(&ui, (129, 128))
+        .expect("viewport replacement")
+        .expect("active connection");
+    assert_eq!(read_sent_frame(&mut peer, resized).1, (129, 128));
+
+    let restored = frame_sender
+        .send_application_for_viewport_change(&ui, (128, 128))
+        .expect("restored viewport")
+        .expect("active connection");
+    assert_eq!(read_sent_frame(&mut peer, restored).1, (128, 128));
+
+    let diagnostic = frame_sender
+        .send_diagnostic(diagnostic(DiagnosticPattern::White, 128, 128))
+        .expect("diagnostic frame")
+        .expect("active connection");
+    read_sent_frame(&mut peer, diagnostic);
+    let ApplicationSend::Sent(application) = frame_sender
+        .send_application(&ui, (128, 128))
+        .expect("return to application")
+    else {
+        panic!("application after diagnostic must be sent");
+    };
+    assert_eq!(application.frame_id, 5);
+    read_sent_frame(&mut peer, application);
+}
+
+#[test]
+fn failed_application_send_does_not_advance_baseline_and_hello_resends() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
+    let current = CurrentConnection::default();
+    let frame_sender = FrameSender::new(current.clone());
+    let (token, mut first_peer) = install_connection(&listener, &current);
+    let mut ui = ApplicationUi::default();
+    let ApplicationSend::Sent(first) = frame_sender
+        .send_application(&ui, (128, 128))
+        .expect("first application frame")
+    else {
+        panic!("first application frame must be sent");
+    };
+    let first_pixels = read_sent_frame(&mut first_peer, first).2;
+
+    ui.set_status("changed");
+    assert!(current.clear_if_current(&token));
+    drop(first_peer);
+    let broken_client = TcpStream::connect(listener.local_addr().expect("listener address"))
+        .expect("connect broken client");
+    let (broken_peer, _) = listener.accept().expect("accept broken client");
+    let broken_token = current
+        .install(&broken_client)
+        .expect("install broken client");
+    broken_client
+        .shutdown(Shutdown::Both)
+        .expect("shut down broken client");
+    drop(broken_peer);
+    frame_sender
+        .send_application(&ui, (128, 128))
+        .expect_err("failed socket write");
+    let state = frame_sender.state.lock().expect("frame sender lock");
+    assert_eq!(state.next_frame_id, 2);
+    assert_eq!(
+        state
+            .last_application_frame
+            .as_ref()
+            .expect("last successfully sent application frame")
+            .pixels(),
+        first_pixels
+    );
+    drop(state);
+    assert!(!current.clear_if_current(&broken_token));
+    assert!(matches!(
+        frame_sender.send_application(&ui, (128, 128)),
+        Ok(ApplicationSend::NoConnection)
+    ));
+
+    let (_token, mut second_peer) = install_connection(&listener, &current);
+    let mut input = ApplicationInput::default();
+    let mut rendered_viewport = None;
+    let resent = replace_hello_frame(
+        &frame_sender,
+        &mut ui,
+        &mut input,
+        &mut rendered_viewport,
+        (128, 128),
+        V2PixelFormats::MONO1,
+    )
+    .expect("Hello replacement")
+    .expect("active connection");
+    assert_eq!(resent.sent.frame_id, 2);
+    assert!(input.is_active());
+    read_sent_frame(&mut second_peer, resent.sent);
+    assert!(matches!(
+        frame_sender.send_application(&ui, (128, 128)),
+        Ok(ApplicationSend::Unchanged)
+    ));
+}
+
+#[test]
+fn application_input_activates_only_for_frame_matching_reported_viewport() {
+    assert_eq!(
+        matching_application_viewport((1272, 1624), Some((1272, 1624))),
+        Some((1272, 1624))
+    );
+    assert_eq!(
+        matching_application_viewport((800, 600), Some((1272, 1624))),
+        None
+    );
+    assert_eq!(matching_application_viewport((800, 600), None), None);
+}
