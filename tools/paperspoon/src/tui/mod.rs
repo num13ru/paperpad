@@ -3,4 +3,5 @@
 //! the log buffer; the binary wires both together.
 
 pub mod app;
+pub mod log_selection;
 pub mod view;

@@ -50,6 +50,11 @@ terminal settings.
 The on-screen log retains up to 5,000 messages. The persistent session log
 and latency JSONL remain available for analysis.
 
+Drag across the log to select text, then press **C** to copy it. Selection
+pauses follow. **Esc** clears the selection and **F** resumes follow.
+On macOS this uses the system clipboard. On other hosts, the terminal
+must allow OSC 52 clipboard writes.
+
 Apple Music is the default **Now Playing** provider and requires macOS.
 Select **Now Playing → Start** to begin live updates. Launch with
 `--now-playing-fake` to use the simulated provider and enable its test controls.

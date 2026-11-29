@@ -104,6 +104,9 @@ fn translate_key(key: KeyEvent, editing: bool) -> Option<TuiKey> {
             None
         }
         KeyCode::Char('f' | 'F') if !editing => Some(TuiKey::FollowToggle),
+        KeyCode::Char('c' | 'C') if !editing && key.kind == KeyEventKind::Press => {
+            Some(TuiKey::CopyLog)
+        }
         KeyCode::Char('q' | 'Q') if !editing => Some(TuiKey::Quit),
         KeyCode::Char(character) => Some(TuiKey::Char(character)),
         _ => None,
@@ -114,6 +117,38 @@ fn translate_key(key: KeyEvent, editing: bool) -> Option<TuiKey> {
 /// editor state.
 fn is_ctrl_c(key: KeyEvent) -> bool {
     key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c')
+}
+
+#[cfg(target_os = "macos")]
+fn copy_to_clipboard(text: &str) -> io::Result<&'static str> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new("pbcopy")
+        .env("LC_ALL", "en_US.UTF-8")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let written = child
+        .stdin
+        .take()
+        .expect("piped pbcopy stdin")
+        .write_all(text.as_bytes());
+    let status = child.wait()?;
+    written?;
+    if !status.success() {
+        return Err(io::Error::other(format!("pbcopy exited with {status}")));
+    }
+    Ok("Copied log selection")
+}
+
+#[cfg(not(target_os = "macos"))]
+fn copy_to_clipboard(text: &str) -> io::Result<&'static str> {
+    use ratatui::crossterm::clipboard::CopyToClipboard;
+
+    execute!(io::stdout(), CopyToClipboard::to_clipboard_from(text))?;
+    Ok("Sent log selection to the terminal clipboard")
 }
 
 /// The main event loop. Returns on quit; the guard restores the terminal.
@@ -163,9 +198,27 @@ fn run_tui_event_loop(
                     translate_key(key, app.is_editing()).and_then(|key| app.handle_key(key))
                 }
                 Event::Mouse(mouse) => match mouse.kind {
+                    MouseEventKind::Down(MouseButton::Left)
+                        if hits.log_contains(mouse.column, mouse.row) =>
+                    {
+                        if let Some(point) = hits.log_point(mouse.column, mouse.row) {
+                            app.begin_log_selection(point, hits.log_start());
+                        }
+                        None
+                    }
                     MouseEventKind::Down(MouseButton::Left) => hits
                         .button_at(mouse.column, mouse.row)
                         .and_then(|(group, button)| app.click_button(group, button)),
+                    MouseEventKind::Drag(MouseButton::Left)
+                    | MouseEventKind::Up(MouseButton::Left) => {
+                        if let Some(point) = hits.log_point(mouse.column, mouse.row) {
+                            app.extend_log_selection(point);
+                        }
+                        if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
+                            app.finish_log_selection();
+                        }
+                        None
+                    }
                     MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
                         if hits.log_contains(mouse.column, mouse.row) =>
                     {
@@ -187,6 +240,19 @@ fn run_tui_event_loop(
             if let Some(effect) = effect {
                 let error = match effect {
                     TuiEffect::Quit => return Ok(()),
+                    TuiEffect::CopyLog(selection) => match selection.text(buffer) {
+                        Ok(text) => match copy_to_clipboard(&text) {
+                            Ok(message) => {
+                                app.set_status(message);
+                                None
+                            }
+                            Err(error) => Some(format!("Clipboard copy failed: {error}")),
+                        },
+                        Err(message) => {
+                            app.set_status(message);
+                            None
+                        }
+                    },
                     TuiEffect::Command(command)
                         if !matches!(command, OperatorCommand::LiveNowPlaying(_))
                             && visible_target.is_none() =>

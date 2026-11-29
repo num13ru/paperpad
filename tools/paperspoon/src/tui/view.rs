@@ -9,6 +9,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
+use super::log_selection::{LogPoint, LogSelection, visible_start};
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ButtonSpec {
     pub label: String,
@@ -32,6 +34,8 @@ pub struct TuiView<'a> {
     pub header_subtitle: &'a str,
     /// Visible log window, oldest first. Empty renders a waiting hint.
     pub records: Vec<String>,
+    pub first_visible_record: u64,
+    pub log_selection: Option<LogSelection>,
     pub follow: bool,
     /// Records arriving while the viewport was paused.
     pub unseen: u64,
@@ -80,13 +84,28 @@ pub fn log_rows(area: Rect, groups: usize) -> u16 {
 
 #[derive(Default)]
 pub struct HitAreas {
-    log: Rect,
+    log: LogHits,
     buttons: Vec<(Rect, usize, usize)>,
 }
 
 impl HitAreas {
     pub fn log_contains(&self, column: u16, row: u16) -> bool {
-        self.log.contains((column, row).into())
+        self.log.area.contains((column, row).into())
+    }
+
+    pub fn log_start(&self) -> u64 {
+        self.log.first_record
+    }
+
+    pub fn log_point(&self, column: u16, row: u16) -> Option<LogPoint> {
+        let index = usize::from(row.saturating_sub(self.log.area.y))
+            .min(self.log.left_columns.len().saturating_sub(1));
+        let left = *self.log.left_columns.get(index)?;
+        let column = column.clamp(self.log.area.x, self.log.area.right().saturating_sub(1));
+        Some(LogPoint {
+            record: self.log.first_record + index as u64,
+            column: left + usize::from(column - self.log.area.x),
+        })
     }
 
     pub fn button_at(&self, column: u16, row: u16) -> Option<(usize, usize)> {
@@ -97,6 +116,13 @@ impl HitAreas {
     }
 }
 
+#[derive(Default)]
+struct LogHits {
+    area: Rect,
+    first_record: u64,
+    left_columns: Vec<usize>,
+}
+
 pub fn render(view: &TuiView<'_>, frame: &mut Frame<'_>) -> HitAreas {
     let area = frame.area();
     let Some([header, log, actions, footer]) = areas(area, view.groups.len()) else {
@@ -104,7 +130,7 @@ pub fn render(view: &TuiView<'_>, frame: &mut Frame<'_>) -> HitAreas {
         return HitAreas::default();
     };
     render_header(view, header, frame);
-    render_log(view, log, frame);
+    let log = render_log(view, log, frame);
     let buttons = render_groups(view, actions, frame);
     render_footer(view, footer, frame);
     HitAreas { log, buttons }
@@ -133,7 +159,7 @@ fn render_header(view: &TuiView<'_>, area: Rect, frame: &mut Frame<'_>) {
     );
 }
 
-fn render_log(view: &TuiView<'_>, area: Rect, frame: &mut Frame<'_>) {
+fn render_log(view: &TuiView<'_>, area: Rect, frame: &mut Frame<'_>) -> LogHits {
     let title = if view.follow {
         " Realtime log ─ FOLLOW ".to_string()
     } else {
@@ -151,21 +177,42 @@ fn render_log(view: &TuiView<'_>, area: Rect, frame: &mut Frame<'_>) {
         .borders(Borders::ALL)
         .title(title)
         .border_style(Style::new().fg(DIM));
-    let mut lines: Vec<Line<'_>> = view
-        .records
-        .iter()
-        .map(|record| Line::from(record.as_str()))
-        .collect();
+    let inner = block.inner(area);
+    let mut hits = LogHits {
+        area: inner,
+        first_record: view.first_visible_record,
+        left_columns: Vec::new(),
+    };
+    let mut lines = Vec::new();
+    if !inner.is_empty() {
+        for (index, text) in view.records.iter().take(inner.height as usize).enumerate() {
+            let (start, left) = visible_start(text, usize::from(view.log_column));
+            hits.left_columns.push(left);
+            let record = view.first_visible_record + index as u64;
+            let highlight = view
+                .log_selection
+                .and_then(|selection| selection.bytes(record, text));
+            if let Some(range) = highlight.filter(|range| range.end > start) {
+                let selected = range.start.max(start);
+                lines.push(Line::from(vec![
+                    Span::raw(&text[start..selected]),
+                    Span::styled(&text[selected..range.end], Modifier::REVERSED),
+                    Span::raw(&text[range.end..]),
+                ]));
+            } else {
+                lines.push(Line::from(&text[start..]));
+            }
+        }
+    }
     if lines.is_empty() {
         lines.push(Line::from(Span::styled(
             "(waiting for events)",
             Style::new().fg(DIM),
         )));
     }
-    let paragraph = Paragraph::new(lines)
-        .block(block)
-        .scroll((0, view.log_column));
-    frame.render_widget(paragraph, area);
+    frame.render_widget(block, area);
+    frame.render_widget(Paragraph::new(lines), inner);
+    hits
 }
 
 fn render_groups(
@@ -272,7 +319,11 @@ fn render_footer(view: &TuiView<'_>, area: Rect, frame: &mut Frame<'_>) {
         return;
     }
     let hints = if area.width < 66 {
-        "Tab · Enter · F · Q"
+        if view.focused_group.is_none() {
+            "C: copy · Esc · F · Q"
+        } else {
+            "Tab · Enter · F · Q"
+        }
     } else {
         view.hints
     };
@@ -321,6 +372,8 @@ mod tests {
                 "uneven: café 🦀 unicode record that is reasonably long".to_string(),
                 String::new(),
             ],
+            first_visible_record: 0,
+            log_selection: None,
             follow: true,
             unseen: 0,
             log_column: 0,
@@ -453,5 +506,38 @@ mod tests {
         assert_eq!(hits.button_at(14, actions.y), Some((0, 0)));
         assert_eq!(hits.button_at(14, actions.y + 1), Some((1, 0)));
         assert_eq!(hits.button_at(23, actions.y + 1), None);
+    }
+
+    #[test]
+    fn scrolled_wide_log_glyph_is_selected_at_its_rendered_position() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let mut view = sample_view();
+        view.records = vec!["ab🦀cd".into()];
+        view.first_visible_record = 20;
+        view.log_column = 3;
+        let [_, log, _, _] = areas(Rect::new(0, 0, 80, 24), 2).unwrap();
+        let (x, y) = (log.x + 1, log.y + 1);
+        let mut hits = HitAreas::default();
+        terminal.draw(|frame| hits = render(&view, frame)).unwrap();
+        let anchor = hits.log_point(x + 1, y).unwrap();
+        let cursor = hits.log_point(x + 2, y).unwrap();
+        assert_eq!(
+            anchor,
+            LogPoint {
+                record: 20,
+                column: 3
+            }
+        );
+        view.log_selection = Some(LogSelection::new(anchor, cursor));
+        terminal
+            .draw(|frame| {
+                render(&view, frame);
+            })
+            .unwrap();
+        let rendered = terminal.backend().buffer();
+        assert_eq!(rendered[(x, y)].symbol(), "🦀");
+        assert!(rendered[(x, y)].modifier.contains(Modifier::REVERSED));
+        assert!(rendered[(x + 2, y)].modifier.contains(Modifier::REVERSED));
+        assert!(!rendered[(x + 3, y)].modifier.contains(Modifier::REVERSED));
     }
 }

@@ -11,6 +11,9 @@ ratatui = { version = "0.30", default-features = false, features = ["crossterm_0
 unicode-script = "=0.5.9"
 unicode-segmentation = "=1.13.3"
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+crossterm = { version = "0.29", default-features = false, features = ["osc52"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Exact crates.io v0.5.2: exports NowPlayingPerl, embeds mediaremote-adapter,
 # uses /usr/bin/perl, and keeps the default artwork feature enabled.

@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use crate::now_playing_provider::FakeChange;
 use crate::operator::{DiagnosticFrame, DiagnosticPattern, LiveCommand, OperatorCommand};
 use crate::operator_log::{LogBuffer, LogPosition, LogWindow};
+use crate::tui::log_selection::{LogPoint, LogSelection};
 
 // ---------- Keys ----------
 
@@ -31,6 +32,7 @@ pub enum TuiKey {
     Esc,
     Backspace,
     Char(char),
+    CopyLog,
     /// Toggle follow-tail of the log.
     FollowToggle,
     /// Non-editing quit shortcut (q/Q).
@@ -74,6 +76,7 @@ pub enum Effect {
     Quit,
     /// A validated, typed command ready for the shared dispatcher.
     Command(OperatorCommand),
+    CopyLog(LogSelection),
     /// A message to log as an operator error.
     Error(String),
     /// A compact status update for the footer line.
@@ -132,6 +135,8 @@ pub struct TuiApp {
     next_id: u64,
     unseen: u64,
     log_column: u16,
+    log_selection: Option<LogSelection>,
+    drag_anchor: Option<LogPoint>,
     visible_rows: usize,
     /// Footer status line.
     status: String,
@@ -161,6 +166,8 @@ impl TuiApp {
             next_id: 0,
             unseen: 0,
             log_column: 0,
+            log_selection: None,
+            drag_anchor: None,
             visible_rows: 1,
             status: "Ready".to_string(),
             header_left: "PaperSpoon".to_string(),
@@ -501,6 +508,26 @@ impl TuiApp {
         self.scroll_log(rows);
     }
 
+    pub fn begin_log_selection(&mut self, point: LogPoint, first_visible: u64) {
+        if self.editor.is_none() {
+            self.focus = Focus::Log;
+            self.follow = false;
+            self.anchor_id = first_visible;
+            self.drag_anchor = Some(point);
+            self.log_selection = None;
+        }
+    }
+
+    pub fn extend_log_selection(&mut self, point: LogPoint) {
+        if let Some(anchor) = self.drag_anchor {
+            self.log_selection = (anchor != point).then(|| LogSelection::new(anchor, point));
+        }
+    }
+
+    pub fn finish_log_selection(&mut self) {
+        self.drag_anchor = None;
+    }
+
     fn dispatch(&mut self, kind: ButtonKind) -> Option<Effect> {
         match kind {
             ButtonKind::Viewport => {
@@ -688,6 +715,16 @@ impl TuiApp {
 
         match key {
             TuiKey::Quit => return Some(Effect::Quit),
+            TuiKey::CopyLog if self.focus == Focus::Log => {
+                return Some(self.log_selection.map_or_else(
+                    || Effect::Status("Drag across the log to select text".into()),
+                    Effect::CopyLog,
+                ));
+            }
+            TuiKey::Esc => {
+                self.finish_log_selection();
+                self.log_selection = None;
+            }
             TuiKey::TabForward => self.next_focus(true),
             TuiKey::TabBackward => self.next_focus(false),
             TuiKey::Left if self.focus == Focus::Log => {
@@ -738,6 +775,8 @@ impl TuiApp {
             header_right: &self.header_right,
             header_subtitle: &self.header_subtitle,
             records,
+            first_visible_record: window.start_id,
+            log_selection: self.log_selection,
             follow: self.follow,
             unseen: self.unseen,
             log_column: self.log_column,
@@ -766,7 +805,10 @@ impl TuiApp {
                 .collect(),
             status: &self.status,
             editor: self.editor.as_ref().map(|editor| editor.value.as_str()),
-            hints: "Tab: group  Arrows: select  Enter: run  F: follow  Q: quit",
+            hints: match self.focus {
+                Focus::Log => "Drag: select  C: copy  Esc: clear  F: follow  Q: quit",
+                Focus::Group(_) => "Tab: group  Arrows: select  Enter: run  F: follow  Q: quit",
+            },
             focused_group,
             selected_button,
         }
