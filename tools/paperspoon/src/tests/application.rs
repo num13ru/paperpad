@@ -148,13 +148,7 @@ fn mismatched_hello_replaces_retained_frame_with_default_application() {
 
 #[test]
 fn application_frame_replacement_tracks_only_successful_send() {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
-    let client = TcpStream::connect(listener.local_addr().expect("listener address"))
-        .expect("connect client");
-    let (mut peer, _) = listener.accept().expect("accept client");
-    let current = CurrentConnection::default();
-    current.install(&client).expect("install connection");
-    let frame_sender = FrameSender::new(current);
+    let (frame_sender, mut peer) = connected_frame_sender();
     let mut ui = ApplicationUi::default();
     let mut input = ApplicationInput::default();
     let mut rendered_viewport = None;
@@ -275,20 +269,21 @@ fn pointer_visual_transitions_send_pressed_then_restored_frames() {
     assert_eq!(restored_frame.pixels(), initial_frame.pixels());
 }
 
-#[test]
-fn unchanged_application_pixels_skip_without_consuming_an_id() {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
-    let current = CurrentConnection::default();
-    let frame_sender = FrameSender::new(current.clone());
-    let (_token, mut peer) = install_connection(&listener, &current);
-    let mut ui = ApplicationUi::default();
-
-    let ApplicationSend::Sent(first) = frame_sender
+fn connected_application() -> (FrameSender, TcpStream, ApplicationUi, SentFrame) {
+    let (frame_sender, peer) = connected_frame_sender();
+    let ui = ApplicationUi::default();
+    let ApplicationSend::Sent(sent) = frame_sender
         .send_application(&ui, (128, 128))
         .expect("first application render")
     else {
         panic!("first application frame must be sent");
     };
+    (frame_sender, peer, ui, sent)
+}
+
+#[test]
+fn unchanged_application_pixels_skip_without_consuming_an_id() {
+    let (frame_sender, mut peer, mut ui, first) = connected_application();
     let first_pixels = read_sent_frame(&mut peer, first).2;
     peer.set_nonblocking(true).expect("nonblocking peer");
     assert!(matches!(
@@ -324,18 +319,7 @@ fn unchanged_application_pixels_skip_without_consuming_an_id() {
 
 #[test]
 fn application_render_failure_preserves_authoritative_frame_and_id() {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
-    let current = CurrentConnection::default();
-    let frame_sender = FrameSender::new(current.clone());
-    let (_token, mut peer) = install_connection(&listener, &current);
-    let mut ui = ApplicationUi::default();
-
-    let ApplicationSend::Sent(first) = frame_sender
-        .send_application(&ui, (128, 128))
-        .expect("first application render")
-    else {
-        panic!("first application frame must be sent");
-    };
+    let (frame_sender, mut peer, mut ui, first) = connected_application();
     read_sent_frame(&mut peer, first);
     let baseline = {
         let state = frame_sender.state.lock().expect("frame sender lock");

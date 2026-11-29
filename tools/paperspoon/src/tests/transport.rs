@@ -279,13 +279,7 @@ fn gray8_diagnostic_requires_capability_without_consuming_frame_state() {
 
 #[test]
 fn concurrent_frame_producers_keep_ids_in_wire_order() {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
-    let client = TcpStream::connect(listener.local_addr().expect("listener address"))
-        .expect("connect client");
-    let (mut peer, _) = listener.accept().expect("accept client");
-    let current = CurrentConnection::default();
-    current.install(&client).expect("install connection");
-    let frame_sender = FrameSender::new(current);
+    let (frame_sender, mut peer) = connected_frame_sender();
     let (encoding_tx, encoding_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
 

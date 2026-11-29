@@ -111,11 +111,7 @@ fn v3_paced_stream_keeps_only_the_latest_frame_for_a_stalled_display() {
     peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     peer.set_write_timeout(Some(Duration::from_secs(2)))
         .unwrap();
-    let mut hello = [0; v3::HEADER_LEN + 8];
-    peer.read_exact(&mut hello).unwrap();
-    let header = v3::Header::decode(hello[..v3::HEADER_LEN].try_into().unwrap()).unwrap();
-    assert_eq!(header.kind, v3::Kind::Hello);
-    let hello = v3::Hello::decode(&hello[v3::HEADER_LEN..]).unwrap();
+    let hello = read_v3_hello(&mut peer);
     assert_eq!(hello.encodings, v3::Encodings::RAW_ZSTD);
     peer.write_all(&v3::encode_ack(v3::Encodings::RAW_ZSTD))
         .unwrap();

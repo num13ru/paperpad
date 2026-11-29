@@ -40,6 +40,13 @@ fn install_connection(
     (token, peer)
 }
 
+fn connected_frame_sender() -> (FrameSender, TcpStream) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
+    let current = CurrentConnection::default();
+    let (_, peer) = install_connection(&listener, &current);
+    (FrameSender::new(current), peer)
+}
+
 fn install_hello_connection(
     listener: &TcpListener,
     current: &CurrentConnection,

@@ -64,7 +64,12 @@ fn accept_before(listener: &std::net::TcpListener, timeout: Duration) -> TcpStre
 }
 
 fn read_expected_pointer(peer: &mut TcpStream, expected: V2Pointer) {
-    let message_len = V2_HEADER_LEN + paper_protocol::V2_POINTER_PAYLOAD_LEN;
+    let payload_len = if expected.trace().is_some() {
+        paper_protocol::V2_TRACED_POINTER_PAYLOAD_LEN
+    } else {
+        paper_protocol::V2_POINTER_PAYLOAD_LEN
+    };
+    let message_len = V2_HEADER_LEN + payload_len;
     let mut encoded = vec![0; message_len];
     peer.read_exact(&mut encoded).expect("read pointer message");
     let V2DecodeResult::Complete { message, consumed } =
@@ -74,6 +79,15 @@ fn read_expected_pointer(peer: &mut TcpStream, expected: V2Pointer) {
     };
     assert_eq!(consumed, message_len);
     assert_eq!(decode_v2_payload(message), Ok(V2Payload::Pointer(expected)));
+}
+
+fn read_v3_hello(peer: &mut TcpStream) -> v3::Hello {
+    let mut encoded = [0; v3::HEADER_LEN + 8];
+    peer.read_exact(&mut encoded).expect("read v3 Hello");
+    let (header, payload) = encoded.split_at(v3::HEADER_LEN);
+    let header = v3::Header::decode(header.try_into().unwrap()).expect("decode v3 header");
+    assert_eq!(header.kind, v3::Kind::Hello);
+    v3::Hello::decode(payload).expect("decode v3 Hello")
 }
 
 fn read_expected_hello(peer: &mut TcpStream, expected: (u16, u16)) {

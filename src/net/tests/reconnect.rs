@@ -183,18 +183,6 @@ fn default_transport_retries_legacy_and_upgrades_after_reconnect() {
         peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         peer
     };
-    let read_v3_hello = |peer: &mut TcpStream| {
-        let mut message = [0; v3::HEADER_LEN + 8];
-        peer.read_exact(&mut message).unwrap();
-        let header = v3::Header::decode(message[..v3::HEADER_LEN].try_into().unwrap()).unwrap();
-        assert_eq!(header.kind, v3::Kind::Hello);
-        assert_eq!(
-            v3::Hello::decode(&message[v3::HEADER_LEN..])
-                .unwrap()
-                .encodings,
-            v3::Encodings::RAW_ZSTD
-        );
-    };
     let send_pointer = |paperspoon: &mut Paperspoon| {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
@@ -207,7 +195,7 @@ fn default_transport_retries_legacy_and_upgrades_after_reconnect() {
     };
 
     let mut probe = accept();
-    read_v3_hello(&mut probe);
+    assert_eq!(read_v3_hello(&mut probe).encodings, v3::Encodings::RAW_ZSTD);
     drop(probe);
     let mut legacy = accept();
     read_expected_hello(&mut legacy, TEST_VIEWPORT);
@@ -247,11 +235,7 @@ fn v3_reconnects_after_a_partial_frame_and_renegotiates_raw() {
     let accept = |encodings| {
         let mut peer = accept_before(&listener, Duration::from_secs(3));
         peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-        let mut hello = [0; v3::HEADER_LEN + 8];
-        peer.read_exact(&mut hello).unwrap();
-        let header = v3::Header::decode(hello[..v3::HEADER_LEN].try_into().unwrap()).unwrap();
-        assert_eq!(header.kind, v3::Kind::Hello);
-        let hello = v3::Hello::decode(&hello[v3::HEADER_LEN..]).unwrap();
+        let hello = read_v3_hello(&mut peer);
         assert_eq!(
             (hello.width, hello.height, hello.formats),
             (64, 64, formats)

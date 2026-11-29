@@ -58,19 +58,20 @@ fn hello_advertises_configured_pixel_formats() {
     read_expected_hello_with_formats(&mut peer, TEST_VIEWPORT, pixel_formats);
 }
 
-#[test]
-fn writer_delivers_ordered_binary_pointer_phases() {
-    use std::io::Read as _;
-
+fn connected_v2_peer() -> (Paperspoon, TcpStream) {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
-    let mut paperspoon =
-        Paperspoon::connect_to(listener.local_addr().expect("addr"), TEST_VIEWPORT)
-            .expect("connect");
+    let paperspoon = Paperspoon::connect_to(listener.local_addr().expect("addr"), TEST_VIEWPORT)
+        .expect("connect");
     let mut peer = accept_before(&listener, Duration::from_secs(2));
     peer.set_read_timeout(Some(Duration::from_secs(2)))
         .expect("set peer timeout");
     read_expected_hello(&mut peer, TEST_VIEWPORT);
+    (paperspoon, peer)
+}
 
+#[test]
+fn writer_delivers_ordered_binary_pointer_phases() {
+    let (mut paperspoon, mut peer) = connected_v2_peer();
     let expected = [
         V2Pointer::new(V2PointerPhase::Down, 0x1234, 0xabcd),
         V2Pointer::new(V2PointerPhase::Up, u16::MAX, 0),
@@ -81,33 +82,14 @@ fn writer_delivers_ordered_binary_pointer_phases() {
             .expect("queue pointer");
     }
 
-    let message_len = V2_HEADER_LEN + paper_protocol::V2_POINTER_PAYLOAD_LEN;
-    let mut encoded = vec![0; message_len * expected.len()];
-    peer.read_exact(&mut encoded)
-        .expect("read pointer messages");
-    for (bytes, pointer) in encoded.chunks_exact(message_len).zip(expected) {
-        let V2DecodeResult::Complete { message, consumed } =
-            decode_v2_message(bytes).expect("decode pointer message")
-        else {
-            panic!("complete pointer message expected");
-        };
-        assert_eq!(consumed, message_len);
-        assert_eq!(decode_v2_payload(message), Ok(V2Payload::Pointer(pointer)));
+    for pointer in expected {
+        read_expected_pointer(&mut peer, pointer);
     }
 }
 
 #[test]
 fn writer_delivers_traced_pointer_correlation() {
-    use std::io::Read as _;
-
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
-    let mut paperspoon =
-        Paperspoon::connect_to(listener.local_addr().expect("addr"), TEST_VIEWPORT)
-            .expect("connect");
-    let mut peer = accept_before(&listener, Duration::from_secs(2));
-    peer.set_read_timeout(Some(Duration::from_secs(2)))
-        .expect("set peer timeout");
-    read_expected_hello(&mut peer, TEST_VIEWPORT);
+    let (mut paperspoon, mut peer) = connected_v2_peer();
 
     let trace = V2PointerTrace::new(17, 23, 42);
     let expected = V2Pointer::new_traced(V2PointerPhase::Down, 123, 456, trace);
@@ -115,16 +97,7 @@ fn writer_delivers_traced_pointer_correlation() {
         .send_traced_pointer(expected.phase(), expected.x(), expected.y(), trace)
         .expect("queue traced pointer");
 
-    let message_len = V2_HEADER_LEN + paper_protocol::V2_TRACED_POINTER_PAYLOAD_LEN;
-    let mut encoded = vec![0; message_len];
-    peer.read_exact(&mut encoded).expect("read traced pointer");
-    let V2DecodeResult::Complete { message, consumed } =
-        decode_v2_message(&encoded).expect("decode traced pointer")
-    else {
-        panic!("complete traced pointer expected");
-    };
-    assert_eq!(consumed, message_len);
-    assert_eq!(decode_v2_payload(message), Ok(V2Payload::Pointer(expected)));
+    read_expected_pointer(&mut peer, expected);
 }
 
 #[test]
