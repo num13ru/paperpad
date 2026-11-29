@@ -6,12 +6,25 @@ use image::DynamicImage;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::gray_renderer::GrayCanvas;
-use crate::now_playing::NowPlayingSnapshot;
 use crate::now_playing_provider::{Playback, PlaybackCommand, RepeatMode};
 use crate::text_renderer::{
     HorizontalAlignment, TextOverflow, TextRect, TextRenderer, TextRequest, TextRole,
 };
 use paper_protocol::Gray8Frame;
+
+/// Metadata and artwork for a one-shot Now Playing frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NowPlayingSnapshot {
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub is_playing: Option<bool>,
+    pub elapsed_time: Option<f64>,
+    pub duration: Option<f64>,
+    pub bundle_id: Option<String>,
+    pub bundle_name: Option<String>,
+    pub artwork: Option<DynamicImage>,
+}
 
 const BLACK: u8 = 0;
 const MAX_RENDERED_TEXT_CHARS: usize = 256;
@@ -420,7 +433,6 @@ impl ControlRect {
 }
 
 pub struct LiveLayout {
-    header: HeaderLayout,
     cover: ControlRect,
     controls: Option<LiveControls>,
 }
@@ -465,7 +477,11 @@ fn button_row<const N: usize>(
 }
 
 impl LiveLayout {
-    pub fn new((width, height): (u16, u16)) -> Self {
+    pub fn new(viewport: (u16, u16)) -> Self {
+        Self::arrange(viewport).0
+    }
+
+    fn arrange((width, height): (u16, u16)) -> (Self, HeaderLayout) {
         const GAP: u16 = 8;
         let short_side = width.min(height);
         let progress_height = (short_side / 18).clamp(28, 66);
@@ -535,11 +551,7 @@ impl LiveLayout {
             }
         });
         let cover = header.artwork_bounds(width);
-        Self {
-            header,
-            cover,
-            controls,
-        }
+        (Self { cover, controls }, header)
     }
 
     pub fn control_at(&self, x: u16, y: u16) -> Option<LiveControl> {
@@ -613,7 +625,7 @@ impl LiveNowPlayingRenderer {
         pressed: Option<LiveControl>,
         now: Instant,
     ) -> Result<Gray8Frame, String> {
-        let layout = LiveLayout::new(viewport);
+        let (layout, header_layout) = LiveLayout::arrange(viewport);
         let track = playback.track();
         let header = LiveHeader {
             viewport,
@@ -640,7 +652,7 @@ impl LiveNowPlayingRenderer {
             };
             let canvas =
                 self.renderer
-                    .render_canvas(&snapshot, artwork, None, viewport, &layout.header)?;
+                    .render_canvas(&snapshot, artwork, None, viewport, &header_layout)?;
             self.header = Some((header, canvas));
         }
         let mut canvas = self
@@ -650,12 +662,13 @@ impl LiveNowPlayingRenderer {
             .1
             .clone();
         let (width, height) = viewport;
-        let header = layout.header;
         self.renderer.draw_line(
             &mut canvas,
-            header.margin,
-            header.text_start().saturating_add(header.metadata_height()),
-            header.inner_width,
+            header_layout.margin,
+            header_layout
+                .text_start()
+                .saturating_add(header_layout.metadata_height()),
+            header_layout.inner_width,
             playback.label(),
             TextRole::NowPlayingState,
             HorizontalAlignment::Left,
@@ -918,7 +931,7 @@ mod tests {
         let mut renderer = LiveNowPlayingRenderer::new().unwrap();
         for (viewport, gap) in [((1272, 1624), 24), ((800, 480), 12), ((240, 420), 6)] {
             let (width, height) = viewport;
-            let layout = LiveLayout::new(viewport);
+            let (layout, header) = LiveLayout::arrange(viewport);
             let (control, button) = layout.controls.as_ref().unwrap().buttons().last().unwrap();
             let button_bottom = height - gap;
             assert_eq!(button.y + button.height, button_bottom);
@@ -940,18 +953,18 @@ mod tests {
                     .all(|&pixel| pixel == u8::MAX)
             );
             assert!(
-                frame.pixels()[..usize::from(layout.header.artwork_y) * width]
+                frame.pixels()[..usize::from(header.artwork_y) * width]
                     .iter()
                     .all(|&pixel| pixel == u8::MAX)
             );
             if viewport == (1272, 1624) {
-                assert!(layout.header.artwork_y > layout.header.margin);
+                assert!(header.artwork_y > header.margin);
                 assert_eq!(
-                    layout.header.artwork_side,
+                    header.artwork_side,
                     HeaderLayout::new(1272, 1624, 1624).artwork_side
                 );
-                let artwork_bottom = layout.header.artwork_y + layout.header.artwork_side;
-                let title_y = layout.header.text_start();
+                let artwork_bottom = header.artwork_y + header.artwork_side;
+                let title_y = header.text_start();
                 assert_eq!(title_y - artwork_bottom, 96);
                 assert!(
                     frame.pixels()

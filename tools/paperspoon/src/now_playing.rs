@@ -4,8 +4,9 @@
 //! `Drop`. PaperSpoon therefore runs each acquisition in a short-lived process
 //! group and terminates that whole group after receiving one rendered frame.
 
-use image::DynamicImage;
 use paper_protocol::Gray8Frame;
+
+pub use crate::now_playing_renderer::NowPlayingSnapshot;
 
 pub const HELPER_ARGUMENT: &str = "--now-playing-helper";
 
@@ -24,100 +25,36 @@ const HELPER_HEADER_LEN: usize = 9;
 const HELPER_ERROR_LIMIT: usize = 64 * 1024;
 const HELPER_TIMING_ENV: &str = "PAPERSPOON_NOW_PLAYING_TIMING";
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct NowPlayingSnapshot {
-    pub title: String,
-    pub artist: Option<String>,
-    pub album: Option<String>,
-    pub is_playing: Option<bool>,
-    pub elapsed_time: Option<f64>,
-    pub duration: Option<f64>,
-    pub bundle_id: Option<String>,
-    pub bundle_name: Option<String>,
-    pub artwork: Option<DynamicImage>,
-}
-
 /// Acquire and render through an isolated helper whose process group includes
 /// the Perl adapter. This function returns only after that group is gone.
 #[cfg(target_os = "macos")]
 pub fn load_now_playing_frame(width: u16, height: u16) -> Result<Gray8Frame, String> {
-    use std::io::{Read, Seek};
-    use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
     use std::sync::mpsc;
 
-    let expected_pixels = usize::from(width)
-        .checked_mul(usize::from(height))
-        .ok_or_else(|| "Now Playing frame dimensions overflow".to_string())?;
     // Validate protocol dimensions and payload cap before launching MediaRemote.
-    let validation = crate::gray_renderer::GrayCanvas::new(width, height)?;
-    drop(validation);
+    let expected_pixels = crate::gray_renderer::GrayCanvas::new(width, height)?
+        .pixels()
+        .len();
 
-    let executable = std::env::current_exe()
-        .map_err(|error| format!("failed to locate PaperSpoon executable: {error}"))?;
-    let mut diagnostics = if std::env::var_os(HELPER_TIMING_ENV).is_some() {
-        Some(
-            tempfile::tempfile()
-                .map_err(|error| format!("capture Now Playing diagnostics: {error}"))?,
-        )
-    } else {
-        None
-    };
-    let helper_stderr = if let Some(file) = &diagnostics {
-        Stdio::from(
-            file.try_clone()
-                .map_err(|error| format!("clone Now Playing diagnostics: {error}"))?,
-        )
-    } else {
-        Stdio::null()
-    };
-    let mut child = Command::new(executable)
-        .arg(HELPER_ARGUMENT)
-        .arg(width.to_string())
-        .arg(height.to_string())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(helper_stderr)
-        .process_group(0)
-        .spawn()
-        .map_err(|error| format!("failed to start Now Playing helper: {error}"))?;
-    let stdout = match child.stdout.take() {
-        Some(stdout) => stdout,
-        None => {
-            terminate_process_group(&mut child)?;
-            return Err("Now Playing helper stdout was not captured".to_string());
-        }
-    };
+    let (mut child, diagnostics) = spawn_snapshot_helper(width, height)?;
     let (response_tx, response_rx) = mpsc::sync_channel(1);
-    let reader_result = std::thread::Builder::new()
-        .name("paperspoon-now-playing-response".to_string())
-        .spawn(move || {
-            let mut stdout = stdout;
-            let mut header = [0_u8; HELPER_HEADER_LEN];
-            let response = stdout
-                .read_exact(&mut header)
-                .map_err(|error| format!("failed to read Now Playing helper header: {error}"))
-                .and_then(|()| decode_helper_header(header, expected_pixels))
-                .and_then(|(status, length)| {
-                    let mut payload = Vec::new();
-                    payload.try_reserve_exact(length).map_err(|error| {
-                        format!("failed to allocate Now Playing helper response: {error}")
-                    })?;
-                    payload.resize(length, 0);
-                    stdout.read_exact(&mut payload).map_err(|error| {
-                        format!("failed to read Now Playing helper payload: {error}")
-                    })?;
-                    decode_helper_payload(status, payload)
-                });
-            let _ = response_tx.send(response);
+    let reader_result = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Now Playing helper stdout was not captured".to_string())
+        .and_then(|stdout| {
+            std::thread::Builder::new()
+                .name("paperspoon-now-playing-response".to_string())
+                .spawn(move || {
+                    let _ = response_tx.send(read_helper_response(stdout, expected_pixels));
+                })
+                .map_err(|error| format!("failed to start Now Playing response reader: {error}"))
         });
     let reader = match reader_result {
         Ok(reader) => reader,
         Err(error) => {
             terminate_process_group(&mut child)?;
-            return Err(format!(
-                "failed to start Now Playing response reader: {error}"
-            ));
+            return Err(error);
         }
     };
 
@@ -132,19 +69,8 @@ pub fn load_now_playing_frame(width: u16, height: u16) -> Result<Gray8Frame, Str
             }
         });
     let cleanup = terminate_process_group(&mut child);
-    if let Some(file) = &mut diagnostics {
-        let mut bytes = Vec::new();
-        match file
-            .rewind()
-            .and_then(|()| file.take(16 * 1024).read_to_end(&mut bytes))
-        {
-            Ok(_) => {
-                for line in String::from_utf8_lossy(&bytes).lines() {
-                    crate::operator_log::error!("{line}");
-                }
-            }
-            Err(error) => crate::operator_log::error!("reading Now Playing diagnostics: {error}"),
-        }
+    if let Some(file) = diagnostics {
+        log_helper_diagnostics(file);
     }
     let reader_result = reader.join();
     cleanup?;
@@ -159,6 +85,79 @@ pub fn load_now_playing_frame(width: u16, height: u16) -> Result<Gray8Frame, Str
 #[cfg(not(target_os = "macos"))]
 pub fn load_now_playing_frame(_width: u16, _height: u16) -> Result<Gray8Frame, String> {
     Err("Now Playing snapshots are supported only on macOS".to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_snapshot_helper(
+    width: u16,
+    height: u16,
+) -> Result<(std::process::Child, Option<std::fs::File>), String> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("failed to locate PaperSpoon executable: {error}"))?;
+    let (diagnostics, stderr) = if std::env::var_os(HELPER_TIMING_ENV).is_some() {
+        let file = tempfile::tempfile()
+            .map_err(|error| format!("capture Now Playing diagnostics: {error}"))?;
+        let stderr = file
+            .try_clone()
+            .map_err(|error| format!("clone Now Playing diagnostics: {error}"))?;
+        (Some(file), Stdio::from(stderr))
+    } else {
+        (None, Stdio::null())
+    };
+    let child = Command::new(executable)
+        .arg(HELPER_ARGUMENT)
+        .arg(width.to_string())
+        .arg(height.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(stderr)
+        .process_group(0)
+        .spawn()
+        .map_err(|error| format!("failed to start Now Playing helper: {error}"))?;
+    Ok((child, diagnostics))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn read_helper_response(
+    mut reader: impl std::io::Read,
+    expected_pixels: usize,
+) -> Result<Vec<u8>, String> {
+    let mut header = [0_u8; HELPER_HEADER_LEN];
+    reader
+        .read_exact(&mut header)
+        .map_err(|error| format!("failed to read Now Playing helper header: {error}"))?;
+    let (status, length) = decode_helper_header(header, expected_pixels)?;
+
+    let mut payload = Vec::new();
+    payload
+        .try_reserve_exact(length)
+        .map_err(|error| format!("failed to allocate Now Playing helper response: {error}"))?;
+    payload.resize(length, 0);
+    reader
+        .read_exact(&mut payload)
+        .map_err(|error| format!("failed to read Now Playing helper payload: {error}"))?;
+    decode_helper_payload(status, payload)
+}
+
+#[cfg(target_os = "macos")]
+fn log_helper_diagnostics(mut file: std::fs::File) {
+    use std::io::{Read, Seek};
+
+    let mut bytes = Vec::new();
+    match file
+        .rewind()
+        .and_then(|()| file.take(16 * 1024).read_to_end(&mut bytes))
+    {
+        Ok(_) => {
+            for line in String::from_utf8_lossy(&bytes).lines() {
+                crate::operator_log::error!("{line}");
+            }
+        }
+        Err(error) => crate::operator_log::error!("reading Now Playing diagnostics: {error}"),
+    }
 }
 
 /// Internal helper entry point. The parent intentionally terminates this
@@ -446,6 +445,31 @@ mod tests {
         assert_eq!(
             decode_helper_payload(1, b"adapter error".to_vec()),
             Err("adapter error".to_string())
+        );
+    }
+
+    #[test]
+    fn helper_response_requires_complete_header_and_payload() {
+        let mut header = [0_u8; HELPER_HEADER_LEN];
+        header[..4].copy_from_slice(&HELPER_MAGIC);
+        header[5..].copy_from_slice(&4_u32.to_be_bytes());
+        assert!(
+            read_helper_response(&header[..HELPER_HEADER_LEN - 1], 4)
+                .unwrap_err()
+                .starts_with("failed to read Now Playing helper header")
+        );
+
+        let mut response = header.to_vec();
+        response.extend_from_slice(&[1, 2, 3]);
+        assert!(
+            read_helper_response(response.as_slice(), 4)
+                .unwrap_err()
+                .starts_with("failed to read Now Playing helper payload")
+        );
+        response.push(4);
+        assert_eq!(
+            read_helper_response(response.as_slice(), 4),
+            Ok(vec![1, 2, 3, 4])
         );
     }
 
