@@ -129,6 +129,83 @@ impl From<Gray8FrameError> for FrameError {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct FramePixels {
+    width: u16,
+    height: u16,
+    stride: usize,
+    bytes: Vec<u8>,
+}
+
+impl FramePixels {
+    fn new<E>(
+        width: u16,
+        height: u16,
+        bytes: Vec<u8>,
+        validate: impl FnOnce(u16, u16, &[u8]) -> Result<usize, E>,
+    ) -> Result<Self, E> {
+        let stride = validate(width, height, &bytes)?;
+        Ok(Self {
+            width,
+            height,
+            stride,
+            bytes,
+        })
+    }
+
+    fn row_for_pixel(&self, x: u16, y: u16) -> Option<&[u8]> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let start = usize::from(y) * self.stride;
+        Some(&self.bytes[start..start + self.stride])
+    }
+
+    fn width(&self) -> u16 {
+        self.width
+    }
+
+    fn height(&self) -> u16 {
+        self.height
+    }
+
+    fn stride(&self) -> usize {
+        self.stride
+    }
+
+    fn pixels(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    fn into_pixels(self) -> Vec<u8> {
+        self.bytes
+    }
+}
+
+macro_rules! frame_accessors {
+    () => {
+        pub fn width(&self) -> u16 {
+            self.0.width()
+        }
+
+        pub fn height(&self) -> u16 {
+            self.0.height()
+        }
+
+        pub fn stride(&self) -> usize {
+            self.0.stride()
+        }
+
+        pub fn pixels(&self) -> &[u8] {
+            self.0.pixels()
+        }
+
+        pub fn into_pixels(self) -> Vec<u8> {
+            self.0.into_pixels()
+        }
+    };
+}
+
 /// Row-major monochrome pixels for a remote content viewport.
 ///
 /// Each row occupies [`mono1_stride`] bytes. Pixels are MSB-first within each
@@ -136,53 +213,20 @@ impl From<Gray8FrameError> for FrameError {
 /// unused low bits in the row's final byte must be zero. No bytes are inserted
 /// between rows.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Mono1Frame {
-    width: u16,
-    height: u16,
-    stride: usize,
-    pixels: Vec<u8>,
-}
+pub struct Mono1Frame(FramePixels);
 
 impl Mono1Frame {
     /// Validate and construct a non-empty Mono1 frame.
     pub fn new(width: u16, height: u16, pixels: Vec<u8>) -> Result<Self, Mono1FrameError> {
-        let stride = validate_mono1_pixels(width, height, &pixels)?;
-
-        Ok(Self {
-            width,
-            height,
-            stride,
-            pixels,
-        })
+        FramePixels::new(width, height, pixels, validate_mono1_pixels).map(Self)
     }
 
-    pub fn width(&self) -> u16 {
-        self.width
-    }
-
-    pub fn height(&self) -> u16 {
-        self.height
-    }
-
-    pub fn stride(&self) -> usize {
-        self.stride
-    }
-
-    pub fn pixels(&self) -> &[u8] {
-        &self.pixels
-    }
-
-    pub fn into_pixels(self) -> Vec<u8> {
-        self.pixels
-    }
+    frame_accessors!();
 
     /// Return one in-bounds pixel, or `None` for coordinates outside the frame.
     pub fn pixel(&self, x: u16, y: u16) -> Option<Mono1Pixel> {
-        if x >= self.width || y >= self.height {
-            return None;
-        }
-
-        let byte = self.pixels[usize::from(y) * self.stride + usize::from(x / 8)];
+        let row = self.0.row_for_pixel(x, y)?;
+        let byte = row[usize::from(x / 8)];
         let mask = 0x80 >> (x % 8);
         Some(if byte & mask == 0 {
             Mono1Pixel::White
@@ -198,53 +242,20 @@ impl Mono1Frame {
 /// one pixel (`0 = black`, `255 = white`), and intermediate values are
 /// luminance levels.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Gray8Frame {
-    width: u16,
-    height: u16,
-    stride: usize,
-    pixels: Vec<u8>,
-}
+pub struct Gray8Frame(FramePixels);
 
 impl Gray8Frame {
     /// Validate and construct a non-empty Gray8 frame.
     pub fn new(width: u16, height: u16, pixels: Vec<u8>) -> Result<Self, Gray8FrameError> {
-        let stride = validate_gray8_pixels(width, height, &pixels)?;
-
-        Ok(Self {
-            width,
-            height,
-            stride,
-            pixels,
-        })
+        FramePixels::new(width, height, pixels, validate_gray8_pixels).map(Self)
     }
 
-    pub fn width(&self) -> u16 {
-        self.width
-    }
-
-    pub fn height(&self) -> u16 {
-        self.height
-    }
-
-    pub fn stride(&self) -> usize {
-        self.stride
-    }
-
-    pub fn pixels(&self) -> &[u8] {
-        &self.pixels
-    }
-
-    pub fn into_pixels(self) -> Vec<u8> {
-        self.pixels
-    }
+    frame_accessors!();
 
     /// Return one in-bounds luminance value, or `None` outside the frame.
     pub fn pixel(&self, x: u16, y: u16) -> Option<u8> {
-        if x >= self.width || y >= self.height {
-            return None;
-        }
-
-        Some(self.pixels[usize::from(y) * self.stride + usize::from(x)])
+        let row = self.0.row_for_pixel(x, y)?;
+        Some(row[usize::from(x)])
     }
 }
 

@@ -1,0 +1,9 @@
+[gate.size]
+max-lines-per-file = 600
+max-code-lines-per-file = 500
+max-lines-per-function = 80
+max-parameters-per-function = 7
+
+[gate.complexity]
+max-cyclomatic-per-function = 15
+max-nesting-depth = 4

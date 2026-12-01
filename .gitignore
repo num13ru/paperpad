@@ -7,6 +7,9 @@
 /kindle-extension/rust_x11_hello/bin/rust_x11_hello
 /target
 /logs
+# Rust quality reports
+/quality/metricsSummary.json
+/quality/qualityReport.json
 
 # Device run artifacts may contain sensitive data; keep the entire tree local.
 /artifacts/

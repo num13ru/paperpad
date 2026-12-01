@@ -4,10 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = [".", "crates/paper-protocol", "tools/paperspoon", "tools/paperview"]
+members = [".", "crates/paper-latency", "crates/paper-protocol", "tools/paperspoon", "tools/paperview"]
 resolver = "3"
 
 [dependencies]
 anyhow = "1"
 libc = "0.2"
+paper-latency = { path = "crates/paper-latency" }
 paper-protocol = { path = "crates/paper-protocol", features = ["compression"] }
