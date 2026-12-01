@@ -67,7 +67,9 @@ with FFmpeg on `PATH`. The Nix development shell includes FFmpeg.
 
 Connect PaperView or PaperPad, then select **Video → Play Bayer** or
 **Play threshold**. Playback targets 8 FPS by default. **Pause / Resume**,
-**Stop**, and **Status** are in the same group. For Kindle testing, launch
+**Stop**, and **Status** are in the same group. Pass `--video-full-width`
+to enlarge the picture or `--video-rotate=90` to turn it clockwise.
+For Kindle testing, launch
 **PaperPad → Run Paperpad A2 (experimental)**. See the
 [video preview workflow](docs/paperview-development-workflow.md#video-playback).
 

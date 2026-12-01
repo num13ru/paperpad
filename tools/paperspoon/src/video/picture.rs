@@ -1,6 +1,8 @@
 use paper_protocol::{Mono1Frame, Mono1Pixel};
 use paperspoon::mono_renderer::MonoCanvas;
 
+use super::Rotation;
+
 const SOURCE_WIDTH: u32 = 480;
 const SOURCE_HEIGHT: u32 = 360;
 const BAYER4: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
@@ -28,13 +30,20 @@ pub(super) struct Picture {
 }
 
 impl Picture {
-    pub(super) fn new(viewport: (u16, u16)) -> Self {
+    pub(super) fn new(viewport: (u16, u16), full_width: bool, rotation: Rotation) -> Self {
+        let (source_width, source_height) = match rotation {
+            Rotation::Clockwise90 | Rotation::Clockwise270 => (SOURCE_HEIGHT, SOURCE_WIDTH),
+            Rotation::None | Rotation::HalfTurn => (SOURCE_WIDTH, SOURCE_HEIGHT),
+        };
         let (w, h) = viewport;
-        let w = u32::from(w).min(SOURCE_WIDTH);
-        let h = u32::from(h).min(SOURCE_HEIGHT);
+        let (mut w, mut h) = (u32::from(w), u32::from(h));
+        if !full_width {
+            w = w.min(source_width);
+            h = h.min(source_height);
+        }
         let size = (
-            w.min(h * SOURCE_WIDTH / SOURCE_HEIGHT).max(1) as u16,
-            h.min(w * SOURCE_HEIGHT / SOURCE_WIDTH).max(1) as u16,
+            w.min(h * source_width / source_height).max(1) as u16,
+            h.min(w * source_height / source_width).max(1) as u16,
         );
         Self { viewport, size }
     }
@@ -71,9 +80,13 @@ mod tests {
     use super::*;
     use Mono1Pixel::{Black, White};
 
+    fn native_picture(viewport: (u16, u16)) -> Picture {
+        Picture::new(viewport, false, Rotation::None)
+    }
+
     #[test]
     fn centers_native_size_and_scales_to_fit_small_viewports() {
-        let picture = Picture::new((1272, 1624));
+        let picture = native_picture((1272, 1624));
         assert_eq!(picture.size(), (480, 360));
         let frame = picture
             .compose(&vec![0; 480 * 360], Conversion::Threshold(128))
@@ -89,18 +102,43 @@ mod tests {
                 assert_eq!(frame.pixel(x, y), Some(expected));
             }
         }
-        assert_eq!(Picture::new((127, 60)).size(), (80, 60));
-        assert_eq!(Picture::new((100, 100)).size(), (100, 75));
-        assert_eq!(Picture::new((1, 1)).size(), (1, 1));
+        assert_eq!(native_picture((127, 60)).size(), (80, 60));
+        assert_eq!(native_picture((100, 100)).size(), (100, 75));
+        assert_eq!(native_picture((1, 1)).size(), (1, 1));
+    }
+
+    #[test]
+    fn full_width_fits_the_rotated_aspect_ratio() {
+        let viewport = (1272, 1624);
+        assert_eq!(
+            Picture::new(viewport, true, Rotation::None).size(),
+            (1272, 954)
+        );
+        assert_eq!(
+            Picture::new(viewport, true, Rotation::HalfTurn).size(),
+            (1272, 954)
+        );
+        assert_eq!(
+            Picture::new(viewport, true, Rotation::Clockwise90).size(),
+            (1218, 1624)
+        );
+        assert_eq!(
+            Picture::new(viewport, false, Rotation::Clockwise270).size(),
+            (360, 480)
+        );
+        assert_eq!(
+            Picture::new((127, 60), true, Rotation::Clockwise90).size(),
+            (45, 60)
+        );
     }
 
     #[test]
     fn threshold_uses_msb_first_packing_with_white_padding() {
-        let frame = Picture::new((5, 1))
+        let frame = native_picture((5, 1))
             .compose(&[127], Conversion::Threshold(128))
             .unwrap();
         assert_eq!(frame.pixels(), &[0b0010_0000]);
-        let frame = Picture::new((5, 1))
+        let frame = native_picture((5, 1))
             .compose(&[128], Conversion::Threshold(128))
             .unwrap();
         assert_eq!(frame.pixels(), &[0]);
@@ -108,7 +146,7 @@ mod tests {
 
     #[test]
     fn bayer_is_anchored_to_the_video_and_preserves_binary_endpoints() {
-        let picture = Picture::new((11, 3));
+        let picture = native_picture((11, 3));
         let compose = |value| picture.compose(&[value; 12], Conversion::Bayer4).unwrap();
         let gray = compose(128);
         assert_eq!(gray, compose(128));

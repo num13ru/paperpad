@@ -132,6 +132,17 @@ dimensions, pass `--video-path=/path/to/clip.mp4` as one argument.
 Use `--video-fps=8` to set the playback rate (1–30 FPS) and
 `--video-threshold=128` to set the binary cutoff (0–255). These are the defaults.
 
+Use `--video-full-width` to enlarge the video to the width of the viewport.
+When height is the limiting dimension, the picture fits to height and stays
+centered. Use `--video-rotate=90`, `--video-rotate=180`, or
+`--video-rotate=270` for clockwise rotation. You can combine the flags in
+the PaperSpoon command.
+
+```sh
+cargo run --release -p paperspoon -- 5581 /tmp/paperspoon-video.log \
+  --no-forward-url --video-fps=10 --video-full-width --video-rotate=90
+```
+
 Start PaperView as above, optionally with `--transport v3-zstd
 --transport-diagnostics` to measure receipt and decompression. Choose
 **Video → Play Bayer** for 4 × 4 ordered dithering or **Play threshold** for
@@ -140,10 +151,11 @@ a fixed cutoff. **Status** reports the current playback position and mode.
 the application grid. Switching modes, resizing the negotiated viewport, or
 disconnecting ends the current run. Select a Play action to restart.
 
-At 1272 × 1624, each Mono1 frame has a 480 × 360 video region starting at
-(396, 632) on a white background. Smaller viewports scale the region down
-to fit. The host skips overdue frames and sends independent full frames
-with the configured PPFB compression. Playback is silent.
+At 1272 × 1624, the default 480 × 360 picture starts at (396, 632) on a
+white background. Full-width playback uses 1272 × 954 pixels, or
+1218 × 1624 when rotated 90° or 270°. The host skips overdue frames and
+sends independent full frames with the configured PPFB compression.
+Playback is silent.
 
 ```mermaid
 flowchart LR

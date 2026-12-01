@@ -5,6 +5,10 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use paper_protocol::V2_MAX_PAYLOAD_LEN;
+
+use super::Rotation;
+
 const STDERR_LIMIT: u64 = 8192;
 
 pub(super) struct Decoder {
@@ -15,22 +19,47 @@ pub(super) struct Decoder {
 }
 
 impl Decoder {
-    pub(super) fn start(path: &Path, fps: u8, size: (u16, u16)) -> Result<Self, String> {
-        Self::spawn(Path::new("ffmpeg"), path, fps, size)
+    pub(super) fn start(
+        path: &Path,
+        fps: u8,
+        size: (u16, u16),
+        rotation: Rotation,
+    ) -> Result<Self, String> {
+        Self::spawn(Path::new("ffmpeg"), path, fps, size, rotation)
     }
 
-    fn spawn(executable: &Path, path: &Path, fps: u8, (w, h): (u16, u16)) -> Result<Self, String> {
+    fn spawn(
+        executable: &Path,
+        path: &Path,
+        fps: u8,
+        (w, h): (u16, u16),
+        rotation: Rotation,
+    ) -> Result<Self, String> {
+        let frame_len = usize::from(w) * usize::from(h);
+        // Full-width Gray8 decoding uses the existing framebuffer byte limit
+        // so a large negotiated viewport cannot inflate the decode queue.
+        if !(1..=V2_MAX_PAYLOAD_LEN).contains(&frame_len) {
+            return Err(format!(
+                "Video size {w}x{h} exceeds the decoded frame limit"
+            ));
+        }
         let metadata = path
             .metadata()
             .map_err(|error| format!("Cannot open video {}: {error}", path.display()))?;
         if !metadata.is_file() {
             return Err(format!("Video path is not a file: {}", path.display()));
         }
+        let transform = match rotation {
+            Rotation::None => "",
+            Rotation::Clockwise90 => "transpose=clock,",
+            Rotation::HalfTurn => "hflip,vflip,",
+            Rotation::Clockwise270 => "transpose=cclock,",
+        };
         let mut child = Command::new(executable)
             .args(["-nostdin", "-loglevel", "error", "-xerror", "-i"])
             .arg(path)
             .args(["-map", "0:v:0", "-an", "-sn", "-dn", "-vf"])
-            .arg(format!("fps={fps},scale={w}:{h},format=gray"))
+            .arg(format!("fps={fps},{transform}scale={w}:{h},format=gray"))
             .args([
                 "-threads:v",
                 "1",
@@ -74,9 +103,8 @@ impl Decoder {
             thread::Builder::new()
                 .name("video-frames".into())
                 .spawn(move || {
-                    let len = usize::from(w) * usize::from(h);
                     loop {
-                        match read_frame(&mut stdout, len) {
+                        match read_frame(&mut stdout, frame_len) {
                             Ok(Some(frame)) => {
                                 if tx.send(Ok(frame)).is_err() {
                                     break;
@@ -192,10 +220,22 @@ mod tests {
     #[test]
     fn missing_path_and_executable_have_actionable_errors() {
         let executable = Path::new("./missing-test-ffmpeg");
-        let missing = Decoder::spawn(executable, Path::new("./missing-test-video"), 8, (4, 3));
+        let missing = Decoder::spawn(
+            executable,
+            Path::new("./missing-test-video"),
+            8,
+            (4, 3),
+            Rotation::None,
+        );
         assert!(missing.err().unwrap().contains("missing-test-video"));
         let existing = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        let missing = Decoder::spawn(executable, &existing, 8, (4, 3));
+        let missing = Decoder::spawn(executable, &existing, 8, (4, 3), Rotation::None);
         assert!(missing.err().unwrap().contains("put it on PATH"));
+    }
+
+    #[test]
+    fn rejects_oversized_raw_frames_before_spawning() {
+        let result = Decoder::start(Path::new("unused.mp4"), 8, (8192, 6144), Rotation::None);
+        assert!(result.err().unwrap().contains("decoded frame limit"));
     }
 }

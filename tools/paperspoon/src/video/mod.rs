@@ -17,11 +17,34 @@ use self::decoder::Decoder;
 use self::picture::{Conversion, Picture};
 use self::playback::{Clock, Playback, Report};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Rotation {
+    #[default]
+    None,
+    Clockwise90,
+    HalfTurn,
+    Clockwise270,
+}
+
+impl Rotation {
+    fn parse(value: &str) -> Result<Self, String> {
+        match value.parse::<i32>().map(|degrees| degrees.rem_euclid(360)) {
+            Ok(0) => Ok(Self::None),
+            Ok(90) => Ok(Self::Clockwise90),
+            Ok(180) => Ok(Self::HalfTurn),
+            Ok(270) => Ok(Self::Clockwise270),
+            _ => Err("--video-rotate requires an integer multiple of 90 degrees".into()),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct VideoSettings {
     path: PathBuf,
     fps: u8,
     threshold: u8,
+    full_width: bool,
+    rotation: Rotation,
 }
 
 impl Default for VideoSettings {
@@ -30,12 +53,18 @@ impl Default for VideoSettings {
             path: "assets/badapple360p.mp4".into(),
             fps: 8,
             threshold: 128,
+            full_width: false,
+            rotation: Rotation::None,
         }
     }
 }
 
 impl VideoSettings {
     pub(crate) fn set_option(&mut self, argument: &str) -> Result<(), String> {
+        if argument == "--video-full-width" {
+            self.full_width = true;
+            return Ok(());
+        }
         match argument.split_once('=') {
             Some(("--video-path", path)) if !path.is_empty() => self.path = path.into(),
             Some(("--video-fps", fps)) => {
@@ -50,6 +79,7 @@ impl VideoSettings {
                     .parse()
                     .map_err(|_| "--video-threshold requires an integer from 0 to 255")?;
             }
+            Some(("--video-rotate", degrees)) => self.rotation = Rotation::parse(degrees)?,
             _ => return Err(format!("Invalid video option: {argument}")),
         }
         Ok(())
@@ -89,9 +119,11 @@ impl Video {
             path,
             fps,
             threshold,
+            full_width,
+            rotation,
         } = &self.settings;
-        let picture = Picture::new(target.viewport());
-        let decoder = Decoder::start(path, *fps, picture.size())?;
+        let picture = Picture::new(target.viewport(), *full_width, *rotation);
+        let decoder = Decoder::start(path, *fps, picture.size(), *rotation)?;
         let (conversion, mode) = if bayer {
             (Conversion::Bayer4, "Bayer 4×4".to_owned())
         } else {
@@ -174,5 +206,33 @@ impl Video {
 impl Drop for Video {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_full_width_and_clockwise_rotation() {
+        let mut settings = VideoSettings::default();
+        assert!(!settings.full_width);
+        assert_eq!(settings.rotation, Rotation::None);
+        settings.set_option("--video-full-width").unwrap();
+        assert!(settings.full_width);
+
+        for (argument, expected) in [
+            ("--video-rotate=90", Rotation::Clockwise90),
+            ("--video-rotate=180", Rotation::HalfTurn),
+            ("--video-rotate=270", Rotation::Clockwise270),
+            ("--video-rotate=-90", Rotation::Clockwise270),
+            ("--video-rotate=360", Rotation::None),
+        ] {
+            settings.set_option(argument).unwrap();
+            assert_eq!(settings.rotation, expected);
+        }
+        assert!(settings.set_option("--video-rotate=45").is_err());
+        assert!(settings.set_option("--video-rotate=").is_err());
+        assert!(settings.set_option("--video-full-width=false").is_err());
     }
 }
