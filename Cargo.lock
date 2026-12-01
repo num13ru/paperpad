@@ -2040,6 +2040,8 @@ dependencies = [
  "image",
  "libc",
  "media-remote",
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
  "paper-latency",
  "paper-protocol",
  "ratatui",

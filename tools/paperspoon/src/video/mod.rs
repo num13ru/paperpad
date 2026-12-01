@@ -1,5 +1,6 @@
 //! Host-side decoding and composition of the Bad Apple proof of concept.
 
+mod audio;
 mod decoder;
 mod picture;
 mod playback;
@@ -44,6 +45,7 @@ pub(crate) struct VideoSettings {
     path: PathBuf,
     fps: u8,
     threshold: u8,
+    audio: bool,
     full_width: bool,
     rotation: Rotation,
 }
@@ -54,6 +56,7 @@ impl Default for VideoSettings {
             path: "assets/badapple360p.mp4".into(),
             fps: 8,
             threshold: 128,
+            audio: false,
             full_width: false,
             rotation: Rotation::None,
         }
@@ -62,6 +65,10 @@ impl Default for VideoSettings {
 
 impl VideoSettings {
     pub(crate) fn set_option(&mut self, argument: &str) -> Result<(), String> {
+        if argument == "--video-audio" {
+            self.audio = true;
+            return Ok(());
+        }
         if argument == "--video-full-width" {
             self.full_width = true;
             return Ok(());
@@ -120,13 +127,15 @@ impl Video {
             path,
             fps,
             threshold,
+            audio,
             full_width,
             rotation,
         } = &self.settings;
         let picture = Picture::new(target.viewport(), *full_width, *rotation);
         let decoder = Decoder::start(path, *fps, picture.size(), *rotation)?;
         let conversion = Conversion::new(mode, *threshold, picture.size());
-        let label = format!("{fps} FPS · {}", conversion.label());
+        let sound = if *audio { " · Mac audio" } else { "" };
+        let label = format!("{fps} FPS · {}{sound}", conversion.label());
         let clock = Arc::new(Clock::default());
         let playback = Playback::new(
             sender,
@@ -136,6 +145,7 @@ impl Video {
             *fps,
             Arc::clone(&clock),
         );
+        let audio_path = audio.then(|| path.clone());
         let report_label = label.clone();
         let worker = thread::Builder::new()
             .name("video-playback".into())
@@ -145,7 +155,7 @@ impl Video {
                     append_host_log_record(&log_path, message);
                 };
                 record(&format!("Video started · {report_label}"));
-                playback.run(decoder, record)
+                playback.run(decoder, audio_path.as_deref(), record)
             })
             .map_err(|error| format!("Cannot start video playback worker: {error}"))?;
         self.job = Some(Job {

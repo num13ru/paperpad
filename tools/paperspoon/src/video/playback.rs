@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc::RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -8,6 +9,7 @@ use paper_protocol::PixelFormat;
 use crate::session::frame_sender::{FrameSender, SentFrame};
 use crate::session::server::FrameTarget;
 
+use super::audio::{self, AudioClock};
 use super::decoder::Decoder;
 use super::picture::{Conversion, Picture};
 
@@ -40,6 +42,11 @@ impl Timeline {
 
     fn position(&self, now: Instant) -> Duration {
         self.elapsed + self.origin.map_or(Duration::ZERO, |start| now - start)
+    }
+
+    fn follow_audio(&mut self, position: Duration, finished: bool, now: Instant) {
+        self.elapsed = position;
+        self.origin = (finished && !self.paused).then_some(now);
     }
 
     fn toggle_pause(&mut self, now: Instant) {
@@ -92,6 +99,26 @@ impl Clock {
 
     fn sample(&self) -> Time {
         self.0.lock().unwrap().sample(Instant::now())
+    }
+
+    fn sample_with_audio(&self, audio: &mut Option<Box<dyn AudioClock>>) -> Result<Time, String> {
+        let mut timeline = self.0.lock().unwrap();
+        let now = Instant::now();
+        let sample = timeline.sample(now);
+        let Some(player) = audio else {
+            return Ok(sample);
+        };
+        let play = match sample {
+            Time::Playing(_) => true,
+            Time::Paused(_) => false,
+            Time::Loading | Time::Stopped(_) => return Ok(sample),
+        };
+        let (position, finished) = player.sync(play)?;
+        if finished {
+            audio.take();
+        }
+        timeline.follow_audio(position, finished, now);
+        Ok(timeline.sample(now))
     }
 
     pub(super) fn toggle_pause(&self) {
@@ -232,13 +259,21 @@ impl Playback {
         }
     }
 
-    pub(super) fn run(self, decoder: Decoder, record: impl Fn(&str)) -> Report {
+    pub(super) fn run(
+        self,
+        decoder: Decoder,
+        audio_path: Option<&Path>,
+        record: impl Fn(&str),
+    ) -> Report {
         let mut frames = Frames {
             decoder: Some(decoder),
             count: 0,
         };
         let mut stats = Stats::default();
-        let outcome = self.present(&mut frames, &mut stats, &record);
+        let outcome = audio_path
+            .map(audio::open)
+            .transpose()
+            .and_then(|mut audio| self.present(&mut frames, &mut stats, &mut audio, &record));
         let elapsed = self.clock.sample().elapsed();
         drop(frames.decoder.take());
         let report = Report { outcome, elapsed };
@@ -251,12 +286,13 @@ impl Playback {
         &self,
         frames: &mut Frames,
         stats: &mut Stats,
+        audio: &mut Option<Box<dyn AudioClock>>,
         record: &impl Fn(&str),
     ) -> Result<&'static str, String> {
         let mut pending = None;
         let mut next_summary = SUMMARY_INTERVAL;
         loop {
-            let sample = self.clock.sample();
+            let sample = self.clock.sample_with_audio(audio)?;
             if matches!(sample, Time::Stopped(_)) {
                 return Ok("stopped");
             }
@@ -292,7 +328,7 @@ impl Playback {
                 Some(frame) if frame.index < slot => {}
                 Some(frame) if frame.index == slot => {
                     let picture = self.picture.compose(&frame.pixels, self.conversion)?;
-                    match self.clock.sample() {
+                    match self.clock.sample_with_audio(audio)? {
                         Time::Playing(now) if frame_slot(now, self.fps) == slot => {}
                         Time::Playing(_) => continue,
                         _ => {
@@ -332,6 +368,53 @@ fn frame_deadline(index: u64, fps: u8) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_drives_video_slots_through_pause_and_audio_end() {
+        struct TestAudio(Duration);
+
+        impl AudioClock for TestAudio {
+            fn sync(&mut self, play: bool) -> Result<(Duration, bool), String> {
+                if play {
+                    self.0 += Duration::from_millis(250);
+                }
+                Ok((self.0, self.0 == Duration::from_secs(1)))
+            }
+        }
+
+        let clock = Clock::default();
+        let mut audio: Option<Box<dyn AudioClock>> = Some(Box::new(TestAudio(Duration::ZERO)));
+        assert!(matches!(
+            clock.sample_with_audio(&mut audio).unwrap(),
+            Time::Loading
+        ));
+        clock.start();
+        assert_eq!(
+            frame_slot(clock.sample_with_audio(&mut audio).unwrap().elapsed(), 8),
+            2
+        );
+
+        clock.toggle_pause();
+        let paused = clock.sample_with_audio(&mut audio).unwrap();
+        assert!(matches!(paused, Time::Paused(elapsed) if elapsed == Duration::from_millis(250)));
+        clock.toggle_pause();
+        assert_eq!(
+            frame_slot(clock.sample_with_audio(&mut audio).unwrap().elapsed(), 8),
+            4
+        );
+        assert_eq!(
+            frame_slot(clock.sample_with_audio(&mut audio).unwrap().elapsed(), 8),
+            6
+        );
+        assert_eq!(
+            frame_slot(clock.sample_with_audio(&mut audio).unwrap().elapsed(), 8),
+            8
+        );
+        assert!(audio.is_none());
+        assert!(
+            matches!(clock.sample(), Time::Playing(elapsed) if elapsed >= Duration::from_secs(1))
+        );
+    }
 
     #[test]
     fn loading_pause_and_stop_leave_the_clock_frozen() {

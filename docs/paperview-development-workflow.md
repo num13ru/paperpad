@@ -158,7 +158,11 @@ At 1272 × 1624, the default 480 × 360 picture starts at (396, 632) on a
 white background. Full-width playback uses 1272 × 954 pixels, or
 1218 × 1624 when rotated 90° or 270°. The host skips overdue frames and
 sends independent full frames with the configured PPFB compression.
-Playback is silent.
+On macOS, pass `--video-audio` to play the file's audio through the system's
+selected sound output. **Play**, **Pause / Resume**, and **Stop** control both
+streams. PaperSpoon schedules video from the Mac's audio position and
+assumes both tracks start together. Wireless audio latency and Kindle panel
+refresh can affect the perceived sync.
 
 ```mermaid
 flowchart LR
