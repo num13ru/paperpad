@@ -1,7 +1,7 @@
 //! Operator button definitions and their grouping in the console.
 
 use crate::now_playing_provider::FakeChange;
-use crate::operator::{DiagnosticPattern, LiveCommand, VideoCommand};
+use crate::operator::{DiagnosticPattern, LiveCommand, VideoCommand, VideoMode};
 
 use super::TuiApp;
 
@@ -129,8 +129,9 @@ impl TuiApp {
             Group {
                 title: "Video".to_string(),
                 buttons: [
-                    ("Play Bayer", VideoCommand::PlayBayer),
-                    ("Play threshold", VideoCommand::PlayThreshold),
+                    ("Play Bayer", VideoCommand::Play(VideoMode::Bayer)),
+                    ("Play threshold", VideoCommand::Play(VideoMode::Threshold)),
+                    ("Play blue noise", VideoCommand::Play(VideoMode::BlueNoise)),
                     ("Pause / Resume", VideoCommand::PauseResume),
                     ("Stop", VideoCommand::Stop),
                     ("Status", VideoCommand::Status),

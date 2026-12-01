@@ -203,11 +203,17 @@ pub enum LiveCommand {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VideoCommand {
-    PlayBayer,
-    PlayThreshold,
+    Play(VideoMode),
     PauseResume,
     Stop,
     Status,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VideoMode {
+    Bayer,
+    Threshold,
+    BlueNoise,
 }
 
 fn validate_dimensions(width: u16, height: u16) -> Result<(), String> {

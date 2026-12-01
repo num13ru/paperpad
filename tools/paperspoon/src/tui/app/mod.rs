@@ -209,9 +209,7 @@ impl TuiApp {
             ButtonKind::NowPlaying => cfg!(target_os = "macos") && supports(PixelFormat::Gray8),
             ButtonKind::Live(LiveCommand::Fake(_)) => self.context.fake_provider_enabled,
             ButtonKind::Live(_) => true,
-            ButtonKind::Video(VideoCommand::PlayBayer | VideoCommand::PlayThreshold) => {
-                supports(PixelFormat::Mono1)
-            }
+            ButtonKind::Video(VideoCommand::Play(_)) => supports(PixelFormat::Mono1),
             ButtonKind::Video(_) => true,
             ButtonKind::SeekEditor => self.context.fake_provider_enabled,
         }

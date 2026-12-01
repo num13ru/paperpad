@@ -1,5 +1,6 @@
 use paper_protocol::{Mono1Frame, Mono1Pixel};
 use paperspoon::mono_renderer::MonoCanvas;
+use paperspoon::operator::VideoMode;
 
 use super::Rotation;
 
@@ -7,17 +8,44 @@ const SOURCE_WIDTH: u32 = 480;
 const SOURCE_HEIGHT: u32 = 360;
 const BAYER4: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+const BLUE_NOISE_512: &[u8; 512 * 512] = include_bytes!("../../assets/blue-noise-512.raw");
+const BLUE_NOISE_1024: &[u8; 1024 * 1024] = include_bytes!("../../assets/blue-noise-1024.raw");
+
+#[derive(Clone, Copy)]
 pub(super) enum Conversion {
     Threshold(u8),
     Bayer4,
+    BlueNoise512,
+    BlueNoise1024,
 }
 
 impl Conversion {
+    pub(super) fn new(mode: VideoMode, threshold: u8, (width, height): (u16, u16)) -> Self {
+        match mode {
+            VideoMode::Threshold => Self::Threshold(threshold),
+            VideoMode::Bayer => Self::Bayer4,
+            VideoMode::BlueNoise if width.max(height) <= 512 => Self::BlueNoise512,
+            VideoMode::BlueNoise => Self::BlueNoise1024,
+        }
+    }
+
+    pub(super) fn label(self) -> String {
+        match self {
+            Self::Threshold(value) => format!("threshold {value}"),
+            Self::Bayer4 => "Bayer 4×4".into(),
+            Self::BlueNoise512 => "Blue noise 512×512".into(),
+            Self::BlueNoise1024 => "Blue noise 1024×1024".into(),
+        }
+    }
+
     fn is_black(self, luminance: u8, x: u16, y: u16) -> bool {
         let cutoff = match self {
             Self::Threshold(value) => value,
             Self::Bayer4 => 16 * BAYER4[usize::from(y % 4)][usize::from(x % 4)] + 8,
+            Self::BlueNoise512 => BLUE_NOISE_512[usize::from(y % 512) * 512 + usize::from(x % 512)],
+            Self::BlueNoise1024 => {
+                BLUE_NOISE_1024[usize::from(y % 1024) * 1024 + usize::from(x % 1024)]
+            }
         };
         luminance < cutoff
     }
@@ -159,5 +187,33 @@ mod tests {
             &[0b0001_1110, 0, 0b0001_1110, 0, 0b0001_1110, 0]
         );
         assert_eq!(compose(255).pixels(), &[0; 6]);
+    }
+
+    #[test]
+    fn blue_noise_is_static_and_tiles_at_the_selected_size() {
+        let small = Conversion::new(VideoMode::BlueNoise, 128, (480, 360));
+        let large = Conversion::new(VideoMode::BlueNoise, 128, (1218, 1624));
+        assert!(matches!(small, Conversion::BlueNoise512));
+        assert!(matches!(large, Conversion::BlueNoise1024));
+
+        for (conversion, side) in [(small, 512), (large, 1024)] {
+            let mut black = 0;
+            for y in 0..side {
+                for x in 0..side {
+                    assert!(conversion.is_black(0, x, y));
+                    assert!(!conversion.is_black(255, x, y));
+                    let pixel = conversion.is_black(128, x, y);
+                    assert_eq!(pixel, conversion.is_black(128, x + side, y));
+                    assert_eq!(pixel, conversion.is_black(128, x, y + side));
+                    black += usize::from(pixel);
+                }
+            }
+            let area = usize::from(side) * usize::from(side);
+            assert!((49 * area / 100..=51 * area / 100).contains(&black));
+        }
+
+        let picture = native_picture((11, 3));
+        let gray = picture.compose(&[128; 12], small).unwrap();
+        assert_eq!(gray, picture.compose(&[128; 12], small).unwrap());
     }
 }

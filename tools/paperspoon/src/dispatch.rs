@@ -103,7 +103,7 @@ impl Operator {
         expected: Option<&FrameTarget>,
     ) -> Result<String, String> {
         match command {
-            VideoCommand::PlayBayer | VideoCommand::PlayThreshold => {
+            VideoCommand::Play(mode) => {
                 let target = expected.ok_or("No negotiated PaperPad connection")?;
                 if !self
                     .frame_sender
@@ -117,7 +117,7 @@ impl Operator {
                 let started = self.video.start(
                     self.frame_sender.clone(),
                     target.clone(),
-                    command == VideoCommand::PlayBayer,
+                    mode,
                     self.log_path.clone(),
                 );
                 if started.is_ok() {

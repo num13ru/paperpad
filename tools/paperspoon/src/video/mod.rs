@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
+use paperspoon::operator::VideoMode;
 use paperspoon::operator_log::{self, append_host_log_record};
 
 use crate::session::frame_sender::FrameSender;
@@ -112,7 +113,7 @@ impl Video {
         &mut self,
         sender: FrameSender,
         target: FrameTarget,
-        bayer: bool,
+        mode: VideoMode,
         log_path: String,
     ) -> Result<String, String> {
         let VideoSettings {
@@ -124,15 +125,8 @@ impl Video {
         } = &self.settings;
         let picture = Picture::new(target.viewport(), *full_width, *rotation);
         let decoder = Decoder::start(path, *fps, picture.size(), *rotation)?;
-        let (conversion, mode) = if bayer {
-            (Conversion::Bayer4, "Bayer 4×4".to_owned())
-        } else {
-            (
-                Conversion::Threshold(*threshold),
-                format!("threshold {threshold}"),
-            )
-        };
-        let label = format!("{fps} FPS · {mode}");
+        let conversion = Conversion::new(mode, *threshold, picture.size());
+        let label = format!("{fps} FPS · {}", conversion.label());
         let clock = Arc::new(Clock::default());
         let playback = Playback::new(
             sender,

@@ -145,8 +145,11 @@ cargo run --release -p paperspoon -- 5581 /tmp/paperspoon-video.log \
 
 Start PaperView as above, optionally with `--transport v3-zstd
 --transport-diagnostics` to measure receipt and decompression. Choose
-**Video → Play Bayer** for 4 × 4 ordered dithering or **Play threshold** for
-a fixed cutoff. **Status** reports the current playback position and mode.
+**Video → Play Bayer** for 4 × 4 ordered dithering, **Play blue noise**
+for static blue-noise dithering, or **Play threshold** for a fixed cutoff.
+Blue noise uses a 512 × 512 threshold mask for pictures that fit within it
+and a 1024 × 1024 mask for larger pictures. The mask is anchored to the video
+and wraps at its edges. **Status** reports the current playback position and mode.
 **Pause / Resume** freezes the clock. **Stop** and natural completion restore
 the application grid. Switching modes, resizing the negotiated viewport, or
 disconnecting ends the current run. Select a Play action to restart.

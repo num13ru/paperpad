@@ -65,9 +65,9 @@ Put the 480 × 360 clip at `assets/badapple360p.mp4`, or pass
 `--video-path=/path/to/clip.mp4`. Start PaperSpoon from the repository root
 with FFmpeg on `PATH`. The Nix development shell includes FFmpeg.
 
-Connect PaperView or PaperPad, then select **Video → Play Bayer** or
-**Play threshold**. Playback targets 8 FPS by default. **Pause / Resume**,
-**Stop**, and **Status** are in the same group. Pass `--video-full-width`
+Connect PaperView or PaperPad, then select **Video → Play Bayer**,
+**Play blue noise**, or **Play threshold**. Playback targets 8 FPS by default.
+**Pause / Resume**, **Stop**, and **Status** are in the same group. Pass `--video-full-width`
 to enlarge the picture or `--video-rotate=90` to turn it clockwise.
 For Kindle testing, launch
 **PaperPad → Run Paperpad A2 (experimental)**. See the
