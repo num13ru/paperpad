@@ -966,3 +966,27 @@ A2 completion throughput and visible motion quality remain unmeasured.
 The native evdev reader opened with an exclusive grab, recorded Press and
 Release for the device-local **Exit**, released the grab, and restored the
 framebuffer. The launcher reported `STOPPED status=0 reason=process_exit`.
+
+### 10 FPS comparison (2026-12-01)
+
+The same Kindle binary, A2 launcher, and clips were tested with
+`--video-fps=10`. The threshold run took 219.10 s and the Bayer excerpt
+took 25.00 s. PaperSpoon dropped zero frames and the Kindle received all
+2,441 video frames as PPFB v3 Zstandard.
+
+| Metric | Threshold | Bayer 4 × 4 |
+| --- | ---: | ---: |
+| Frames received | 2,191 | 250 |
+| Frames superseded before display | 4 | 0 |
+| A2 submissions | 2,133 | 242 |
+| A2 submissions per second | 9.74 | 9.68 |
+| Unchanged frames | 54 | 8 |
+| Median Kindle Zstandard decode | 1.24 ms | 1.33 ms |
+| PaperPad display call, median / p95 | 38.69 / 43.68 ms | 38.93 / 44.02 ms |
+
+Threshold submissions rose from 7.79 to 9.74 per second. The p95 display
+call stayed below half of the 100 ms frame interval. Every steady-playback
+update stayed inside the video region, and PaperPad submitted the grid
+after both runs. Evdev recorded Press and Release on local **Exit**, and
+the launcher reported status 0. Physical A2 completion and visible
+ghosting remain unmeasured.
