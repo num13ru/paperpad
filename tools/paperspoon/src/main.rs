@@ -8,6 +8,7 @@ mod live_now_playing;
 mod options;
 mod runtime;
 mod session;
+mod video;
 
 use options::parse_options;
 

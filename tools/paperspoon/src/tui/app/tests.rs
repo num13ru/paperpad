@@ -154,7 +154,7 @@ fn jpeg_editor_accepts_spaces_and_dispatches() {
 #[test]
 fn seek_editor_dispatches_fake_seek() {
     let mut app = app_with_context(test_context());
-    select_button(&mut app, 5, 3); // Seek…
+    select_button(&mut app, 6, 3); // Seek…
     app.handle_key(TuiKey::Enter);
     for c in "15".chars() {
         app.handle_key(TuiKey::Char(c));
@@ -175,8 +175,8 @@ fn fake_provider_disabled_blocks_fake_actions() {
         viewport: Some((16, 24)),
         fake_provider_enabled: false,
     });
-    select_button(&mut app, 5, 0);
-    assert_eq!(selected_button(&app, 5), 0);
+    select_button(&mut app, 6, 0);
+    assert_eq!(selected_button(&app, 6), 0);
     let effect = app.handle_key(TuiKey::Enter).unwrap();
     assert!(matches!(effect, Effect::Status(_)));
 }
@@ -281,7 +281,8 @@ fn view_builds_groups_and_selection_markers() {
     app.set_visible_rows(10);
     focus_group(&mut app, 0);
     let view = app.view(app.log_window(&buffer));
-    assert_eq!(view.groups.len(), 6);
+    assert_eq!(view.groups.len(), 7);
+    assert_eq!(view.groups[5].title, "Video");
     assert_eq!(view.focused_group, Some(0));
     assert_eq!(view.selected_button, 0);
     let first_group = &view.groups[0];

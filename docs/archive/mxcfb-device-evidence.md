@@ -929,3 +929,40 @@ comparison. Local Exit completed with status 0 in both modes.
 
 The operator also reported a successful visual check in DU mode with
 multiple real Apple Music covers.
+
+## Bad Apple A2 playback (2026-12-01)
+
+The Paperwhite 6 used the existing **Run Paperpad A2 (experimental)** launcher
+and negotiated a 1272 × 1624 viewport over Wi-Fi. An independent USB readback
+matched the verified static ARMv7 binary at SHA-256
+`fbeb40977009bf6706c788eb7769a8332134754523a4f18ee37e7f9fd1ccf22f`.
+The installed launcher, menu, and configuration matched the host package.
+
+PaperSpoon sent the full 30 FPS source at 8 FPS using threshold 128, then
+replayed a 25-second excerpt starting at 1:28 using Bayer dithering. All video
+frames arrived as PPFB v3 Zstandard. The Kindle presented the application grid
+after each run.
+
+| Metric | Threshold | Bayer 4 × 4 |
+| --- | ---: | ---: |
+| Playback time | 219.13 s | 25.00 s |
+| Frames published and received | 1,753 | 200 |
+| Host drops | 0 | 0 |
+| PaperPad display calls | 1,751 | 200 |
+| A2 submissions | 1,707 | 193 |
+| Unchanged frames | 44 | 7 |
+| Mean encoded payload | 1,242 bytes | 2,051 bytes |
+| Median Kindle Zstandard decode | 1.26 ms | 1.34 ms |
+| Median PaperPad display call | 39.36 ms | 39.59 ms |
+| Median steady-playback dirty area | 110,725 pixels | 136,110 pixels |
+
+Two threshold frames arrived in bursts and were superseded before the display
+call. All steady-playback submissions stayed inside the 480 × 360 video region
+at (396, 632). The first video frame in each run replaced the larger
+application grid. The PaperPad display call was the largest measured software
+stage, with a 95th percentile of about 45 ms against a 125 ms frame interval.
+A2 completion throughput and visible motion quality remain unmeasured.
+
+The native evdev reader opened with an exclusive grab, recorded Press and
+Release for the device-local **Exit**, released the grab, and restored the
+framebuffer. The launcher reported `STOPPED status=0 reason=process_exit`.

@@ -123,6 +123,46 @@ canonical source-frame fixture: window scaling, capture, and display color
 management may affect it. Do not commit screenshots containing personal music
 metadata or artwork.
 
+## Video playback
+
+Use the 480 × 360 Bad Apple MP4 in `assets/badapple360p.mp4` from the
+repository root. Run the Terminal 1 command in `nix develop`, or make
+`ffmpeg` available on `PATH` beforehand. For a different file of the same
+dimensions, pass `--video-path=/path/to/clip.mp4` as one argument.
+Use `--video-fps=8` to set the playback rate (1–30 FPS) and
+`--video-threshold=128` to set the binary cutoff (0–255). These are the defaults.
+
+Start PaperView as above, optionally with `--transport v3-zstd
+--transport-diagnostics` to measure receipt and decompression. Choose
+**Video → Play Bayer** for 4 × 4 ordered dithering or **Play threshold** for
+a fixed cutoff. **Status** reports the current playback position and mode.
+**Pause / Resume** freezes the clock. **Stop** and natural completion restore
+the application grid. Switching modes, resizing the negotiated viewport, or
+disconnecting ends the current run. Select a Play action to restart.
+
+At 1272 × 1624, each Mono1 frame has a 480 × 360 video region starting at
+(396, 632) on a white background. Smaller viewports scale the region down
+to fit. The host skips overdue frames and sends independent full frames
+with the configured PPFB compression. Playback is silent.
+
+```mermaid
+flowchart LR
+    App[Existing application renderers] --> Send[Shared frame sender]
+    Video[FFmpeg] --> Playback[Playback clock and Mono1 canvas]
+    Playback --> Send
+    Send --> PPFB[PPFB v3]
+    PPFB --> View[PaperView]
+    PPFB --> Pad[PaperPad]
+```
+
+In the macOS PaperView run at 8 FPS, threshold playback finished in 219.13 s
+and published 1,753 frames with zero host drops. Mean PPFB payload size was
+1,242 bytes and PaperSpoon averaged 1.32 ms to encode each frame. PaperView
+reported 8.00 received FPS during steady playback. The physical Paperwhite 6
+also received both conversion modes at about 8 FPS and submitted A2 updates
+inside the video region during steady playback. See the
+[Kindle playback results](archive/mxcfb-device-evidence.md#bad-apple-a2-playback-2026-12-01).
+
 ## Live Now Playing
 
 Add `--now-playing-fake` to the PaperSpoon command in Terminal 1 and

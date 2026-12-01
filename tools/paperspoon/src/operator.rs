@@ -170,10 +170,21 @@ pub enum OperatorCommand {
     Jpeg(PathBuf),
     NowPlaying,
     LiveNowPlaying(LiveCommand),
+    Video(VideoCommand),
     ApplicationFrame { width: u16, height: u16 },
 }
 
 impl OperatorCommand {
+    pub fn requires_target(&self) -> bool {
+        !matches!(
+            self,
+            Self::LiveNowPlaying(_)
+                | Self::Video(
+                    VideoCommand::PauseResume | VideoCommand::Stop | VideoCommand::Status
+                )
+        )
+    }
+
     /// Create an application frame request with nonzero dimensions.
     pub fn application_frame(width: u16, height: u16) -> Result<Self, String> {
         validate_dimensions(width, height)?;
@@ -188,6 +199,15 @@ pub enum LiveCommand {
     Status,
     Refresh,
     Fake(FakeChange),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VideoCommand {
+    PlayBayer,
+    PlayThreshold,
+    PauseResume,
+    Stop,
+    Status,
 }
 
 fn validate_dimensions(width: u16, height: u16) -> Result<(), String> {

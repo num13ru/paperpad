@@ -5,6 +5,7 @@ use std::time::Duration;
 use paper_protocol::v3;
 
 use crate::live_now_playing::ProviderKind;
+use crate::video::VideoSettings;
 
 /// Default TCP port. Must match PaperPad's `COMPANION_PORT`.
 pub(crate) const DEFAULT_PORT: u16 = paper_protocol::DEFAULT_TCP_PORT;
@@ -25,6 +26,7 @@ pub(crate) struct Options {
     pub(crate) live_provider: ProviderKind,
     pub(crate) progress_interval: Duration,
     pub(crate) compression: HostCompression,
+    pub(crate) video: VideoSettings,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -63,6 +65,7 @@ pub(crate) fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut live_provider = ProviderKind::default();
     let mut progress_interval = Duration::from_secs(1);
     let mut compression = HostCompression::default();
+    let mut video = VideoSettings::default();
     let positional = args.iter().skip(1);
     for arg in positional {
         match arg.as_str() {
@@ -91,6 +94,7 @@ pub(crate) fn parse_options(args: &[String]) -> Result<Options, String> {
                     latency_log_path = path.to_string();
                 }
             }
+            value if value.starts_with("--video-") => video.set_option(value)?,
             value if value.starts_with("--") => return Err(format!("unknown option {value}")),
             _ => {
                 // Positional: try port first, then log file.
@@ -115,5 +119,6 @@ pub(crate) fn parse_options(args: &[String]) -> Result<Options, String> {
         live_provider,
         progress_interval,
         compression,
+        video,
     })
 }

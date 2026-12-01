@@ -26,7 +26,7 @@
           extensions = [ "rustfmt" "clippy" ];
           targets = [ "armv7-unknown-linux-musleabihf" ];
         };
-        commonPackages = with pkgs; [ rust gnumake bash llvmPackages.llvm file jq python3 ];
+        commonPackages = with pkgs; [ rust gnumake bash llvmPackages.llvm file jq python3 ffmpeg-headless ];
         mbxPackage = mbx.packages.${system}.mbx;
       in {
         default = pkgs.mkShell {

@@ -10,7 +10,8 @@ use paperspoon::operator_log;
 use crate::live_now_playing::LiveNowPlaying;
 use crate::session::frame_sender::{ApplicationSend, FrameSender};
 use crate::session::server::FrameTarget;
-use paperspoon::operator::{LiveCommand, OperatorCommand};
+use crate::video::Video;
+use paperspoon::operator::{LiveCommand, OperatorCommand, VideoCommand};
 use paperspoon::operator_log::append_host_log_record;
 
 /// Forward one action line to Hammerspoon via `open -g hammerspoon://`.
@@ -48,6 +49,7 @@ pub(crate) fn forward_url(
 pub(crate) struct Operator {
     pub(crate) frame_sender: FrameSender,
     pub(crate) live: Arc<LiveNowPlaying>,
+    pub(crate) video: Video,
     pub(crate) application_ui: ApplicationUi,
     pub(crate) application_viewport_tx: mpsc::Sender<Option<(u16, u16)>>,
     pub(crate) log_path: String,
@@ -55,7 +57,7 @@ pub(crate) struct Operator {
 
 impl Operator {
     pub(crate) fn dispatch(
-        &self,
+        &mut self,
         command: OperatorCommand,
         target: Option<&FrameTarget>,
     ) -> Result<String, String> {
@@ -66,23 +68,98 @@ impl Operator {
         result
     }
 
+    pub(crate) fn poll_video(&mut self) {
+        if let Some(target) = self.video.reap_finished()
+            && let Err(error) = self.restore_after_video(&target)
+        {
+            operator_log::error!("{error}");
+        }
+    }
+
+    fn restore_after_video(&self, target: &FrameTarget) -> Result<(), String> {
+        if self
+            .frame_sender
+            .frame_target(PixelFormat::Mono1)
+            .is_ok_and(|current| target.is_same(&current))
+        {
+            let viewport = target.viewport();
+            if matches!(
+                self.frame_sender.send_application_to(
+                    &self.application_ui,
+                    viewport,
+                    Some(target)
+                )?,
+                ApplicationSend::Sent(_) | ApplicationSend::Unchanged
+            ) {
+                let _ = self.application_viewport_tx.send(Some(viewport));
+            }
+        }
+        Ok(())
+    }
+
+    fn video_command(
+        &mut self,
+        command: VideoCommand,
+        expected: Option<&FrameTarget>,
+    ) -> Result<String, String> {
+        match command {
+            VideoCommand::PlayBayer | VideoCommand::PlayThreshold => {
+                let target = expected.ok_or("No negotiated PaperPad connection")?;
+                if !self
+                    .frame_sender
+                    .frame_target(PixelFormat::Mono1)
+                    .is_ok_and(|current| target.is_same(&current))
+                {
+                    return Err("Video requires the current Mono1 viewport".into());
+                }
+                let stopped_video = self.video.stop().is_some();
+                let stopped_live = self.live.stop();
+                let started = self.video.start(
+                    self.frame_sender.clone(),
+                    target.clone(),
+                    command == VideoCommand::PlayBayer,
+                    self.log_path.clone(),
+                );
+                if started.is_ok() {
+                    let _ = self.application_viewport_tx.send(None);
+                } else if stopped_video || stopped_live {
+                    self.restore_after_video(target)?;
+                }
+                started
+            }
+            VideoCommand::PauseResume => self.video.pause_resume(),
+            VideoCommand::Stop => {
+                if let Some(target) = self.video.stop() {
+                    self.restore_after_video(&target)?;
+                }
+                Ok(self.video.status())
+            }
+            VideoCommand::Status => Ok(self.video.status()),
+        }
+    }
+
     fn execute(
-        &self,
+        &mut self,
         command: OperatorCommand,
         expected: Option<&FrameTarget>,
     ) -> Result<String, String> {
+        if let OperatorCommand::Video(command) = command {
+            return self.video_command(command, expected);
+        }
         let Self {
             frame_sender,
             live,
             application_ui,
             application_viewport_tx,
             log_path,
+            video,
         } = self;
         let format = match &command {
             OperatorCommand::Frame(frame) => Some(frame.pixel_format()),
             OperatorCommand::Jpeg(_) | OperatorCommand::NowPlaying => Some(PixelFormat::Gray8),
             OperatorCommand::ApplicationFrame { .. } => Some(PixelFormat::Mono1),
             OperatorCommand::LiveNowPlaying(_) => None,
+            OperatorCommand::Video(_) => unreachable!("video command handled above"),
         };
         if let Some(format) = format {
             let expected = expected.ok_or("No negotiated PaperPad connection")?;
@@ -96,7 +173,14 @@ impl Operator {
             }
             live.stop();
         }
-        match command {
+        let starting_live = matches!(command, OperatorCommand::LiveNowPlaying(LiveCommand::Start));
+        let stopped_video = if format.is_some() || starting_live {
+            video.stop()
+        } else {
+            None
+        };
+        let outcome = match command {
+            OperatorCommand::Video(_) => unreachable!("video command handled above"),
             OperatorCommand::LiveNowPlaying(command) => {
                 let command_error = |error| format!("Now Playing command: {error}");
                 match command {
@@ -257,6 +341,13 @@ impl Operator {
                     Err(error) => Err(format!("ui command error: {error}")),
                 }
             }
+        };
+        if (outcome.is_err()
+            || (starting_live && frame_sender.frame_target(PixelFormat::Gray8).is_err()))
+            && let Some(target) = stopped_video
+        {
+            self.restore_after_video(&target)?;
         }
+        outcome
     }
 }

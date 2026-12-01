@@ -1,0 +1,125 @@
+use paper_protocol::{Mono1Frame, Mono1Pixel};
+use paperspoon::mono_renderer::MonoCanvas;
+
+const SOURCE_WIDTH: u32 = 480;
+const SOURCE_HEIGHT: u32 = 360;
+const BAYER4: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Conversion {
+    Threshold(u8),
+    Bayer4,
+}
+
+impl Conversion {
+    fn is_black(self, luminance: u8, x: u16, y: u16) -> bool {
+        let cutoff = match self {
+            Self::Threshold(value) => value,
+            Self::Bayer4 => 16 * BAYER4[usize::from(y % 4)][usize::from(x % 4)] + 8,
+        };
+        luminance < cutoff
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Picture {
+    viewport: (u16, u16),
+    size: (u16, u16),
+}
+
+impl Picture {
+    pub(super) fn new(viewport: (u16, u16)) -> Self {
+        let (w, h) = viewport;
+        let w = u32::from(w).min(SOURCE_WIDTH);
+        let h = u32::from(h).min(SOURCE_HEIGHT);
+        let size = (
+            w.min(h * SOURCE_WIDTH / SOURCE_HEIGHT).max(1) as u16,
+            h.min(w * SOURCE_HEIGHT / SOURCE_WIDTH).max(1) as u16,
+        );
+        Self { viewport, size }
+    }
+
+    pub(super) fn size(self) -> (u16, u16) {
+        self.size
+    }
+
+    pub(super) fn compose(
+        self,
+        pixels: &[u8],
+        conversion: Conversion,
+    ) -> Result<Mono1Frame, String> {
+        let (w, h) = self.size;
+        let (vw, vh) = self.viewport;
+        let mut canvas = MonoCanvas::new(vw, vh).map_err(|error| error.to_string())?;
+        if pixels.len() != usize::from(w) * usize::from(h) {
+            return Err("Decoded video frame has an unexpected size".into());
+        }
+        let (left, top) = ((vw - w) / 2, (vh - h) / 2);
+        for (y, row) in (0..h).zip(pixels.chunks_exact(usize::from(w))) {
+            for (x, &luminance) in (0..w).zip(row) {
+                if conversion.is_black(luminance, x, y) {
+                    canvas.set_pixel(left + x, top + y, Mono1Pixel::Black);
+                }
+            }
+        }
+        canvas.into_frame().map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Mono1Pixel::{Black, White};
+
+    #[test]
+    fn centers_native_size_and_scales_to_fit_small_viewports() {
+        let picture = Picture::new((1272, 1624));
+        assert_eq!(picture.size(), (480, 360));
+        let frame = picture
+            .compose(&vec![0; 480 * 360], Conversion::Threshold(128))
+            .unwrap();
+        assert_eq!(frame.stride(), 159);
+        for y in 0..1624 {
+            for x in 0..1272 {
+                let expected = if (396..876).contains(&x) && (632..992).contains(&y) {
+                    Black
+                } else {
+                    White
+                };
+                assert_eq!(frame.pixel(x, y), Some(expected));
+            }
+        }
+        assert_eq!(Picture::new((127, 60)).size(), (80, 60));
+        assert_eq!(Picture::new((100, 100)).size(), (100, 75));
+        assert_eq!(Picture::new((1, 1)).size(), (1, 1));
+    }
+
+    #[test]
+    fn threshold_uses_msb_first_packing_with_white_padding() {
+        let frame = Picture::new((5, 1))
+            .compose(&[127], Conversion::Threshold(128))
+            .unwrap();
+        assert_eq!(frame.pixels(), &[0b0010_0000]);
+        let frame = Picture::new((5, 1))
+            .compose(&[128], Conversion::Threshold(128))
+            .unwrap();
+        assert_eq!(frame.pixels(), &[0]);
+    }
+
+    #[test]
+    fn bayer_is_anchored_to_the_video_and_preserves_binary_endpoints() {
+        let picture = Picture::new((11, 3));
+        let compose = |value| picture.compose(&[value; 12], Conversion::Bayer4).unwrap();
+        let gray = compose(128);
+        assert_eq!(gray, compose(128));
+        assert_eq!(
+            gray.pixels(),
+            &[0b0000_1010, 0, 0b0001_0100, 0, 0b0000_1010, 0]
+        );
+        assert_eq!(
+            compose(0).pixels(),
+            &[0b0001_1110, 0, 0b0001_1110, 0, 0b0001_1110, 0]
+        );
+        assert_eq!(compose(255).pixels(), &[0; 6]);
+    }
+}
