@@ -990,3 +990,40 @@ update stayed inside the video region, and PaperPad submitted the grid
 after both runs. Evdev recorded Press and Release on local **Exit**, and
 the launcher reported status 0. Physical A2 completion and visible
 ghosting remain unmeasured.
+
+The operator reported that frame transitions looked more abrupt at 10 FPS
+than at 8 FPS, and the video remained understandable.
+
+### Source-rate comparison at 30 FPS (2026-12-01)
+
+PaperSpoon replayed the same 25-second Bayer excerpt at the source's
+original 30 FPS using the same verified PaperPad binary and A2 launcher.
+The host published all 750 frames and the Kindle received all 750 over
+PPFB v3 Zstandard.
+
+| Metric | 10 FPS | 30 FPS |
+| --- | ---: | ---: |
+| Frames superseded before display | 0 | 22 |
+| Unchanged frames | 8 | 29 |
+| A2 submissions | 242 | 699 |
+| A2 submissions per second | 9.68 | 27.96 |
+| PaperPad display call, median / p95 | 38.93 / 44.02 ms | 27.09 / 34.87 ms |
+
+At 30 FPS, the p95 display call exceeded the 33.33 ms frame interval.
+The Kindle kept steady updates inside the video region and submitted
+the application grid at completion. Evdev recorded Press and Release on
+local **Exit**, and the launcher ended with status 0. The A2 counts reflect
+update requests accepted by the driver. The panel completion rate was
+unavailable.
+
+### DU playback camera recording (2026-12-01)
+
+The operator recorded a physical Kindle running PaperPad DU with PaperSpoon
+targeting 30 FPS in Bayer mode. The camera file contains 13,351
+video frames at a nominal 59.94 FPS. About 219 seconds elapsed between the
+first visible video update and the return of the application grid.
+
+Fast motion produces visible double edges and gray trails around 1:50.
+Faint outlines remain on the final black screen around 3:39.7. The
+recording captures visible transitions. The rate of distinct video
+frames shown by the panel remains unmeasured.
