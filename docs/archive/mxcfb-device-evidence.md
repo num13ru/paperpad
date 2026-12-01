@@ -78,7 +78,7 @@ rotation, touch/release encoding, `SYN_REPORT` grouping, slot transition order,
 secondary-contact behavior, or whether `EVIOCGRAB` is safe. No event records
 were read and no exclusive grab was requested in this run.
 
-The separately retrieved `rust_x11_hello.status` SHA-256 is
+The separately retrieved launcher status file SHA-256 is
 `86d5c79e6082ec9b83e0e795f4daba78ebca99a5a16087dab2cc19fec8fd6336`,
 but its `STOPPED status=143 reason=watchdog` value belongs to the preceding
 normal PaperPad launch. The standalone capability probe does not update that
@@ -167,8 +167,7 @@ deployed when this evidence was recorded.
 The deployed benchmark binary was read back over MTP and matched the host ARM
 artifact at SHA-256
 `280b0c9bb2e51ae02c77ae93118023e6f6f2f2afcb73e6ff466193c3483cc3a6`.
-The retrieved cumulative Kindle log is saved as
-`rust_x11_hello.device.log` with SHA-256
+The retrieved cumulative Kindle log has SHA-256
 `aa768f3b0c5ceeb6f00f94a223d95156eacc8e8b252e362cd190233a45fdddc1`;
 the final status file hashes to
 `a1a81a1df41da6d7e608a414e63dc894191e4ac0eae0a49532d35aaf125f7ddd`.
@@ -248,7 +247,7 @@ Read-only `--inspect-framebuffer` probe run on the project's Paperwhite 6
 (Sangria / Bellatrix4, FW 5.17.1.0.4) on 2026-09-26. The deployed binary was
 read back over MTP and matched the host artifact's SHA-256:
 `c526ca10a6e041d2e565c09b5b5bc8a7b02f7b3b1c3627caee36afd8b1e8517f`.
-The probe exited with status 0 in `/extensions/rust_x11_hello/rust_x11_hello.log`.
+The launcher log for the legacy extension records the probe exiting with status 0.
 
 Kernel-reported values:
 

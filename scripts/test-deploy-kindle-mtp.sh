@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TEST_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rust-x11-hello-deploy-test.XXXXXX")"
+TEST_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/paperpad-deploy-test.XXXXXX")"
 
 cleanup() {
     if [[ -n "$TEST_TMP_DIR" && -d "$TEST_TMP_DIR" ]]; then
@@ -12,26 +12,26 @@ cleanup() {
 
 trap cleanup EXIT
 
-LOCAL_PACKAGE="${TEST_TMP_DIR}/package/rust_x11_hello"
+LOCAL_PACKAGE="${TEST_TMP_DIR}/package/paperpad"
 FAKE_MTP_BIN="${TEST_TMP_DIR}/fake-mtp-rs"
 cp "${REPO_ROOT}/scripts/test-fixtures/fake-mtp-rs.sh" "$FAKE_MTP_BIN"
 chmod +x "$FAKE_MTP_BIN"
 
 mkdir -p "${LOCAL_PACKAGE}/bin"
-printf 'new-binary' >"${LOCAL_PACKAGE}/bin/rust_x11_hello"
+printf 'new-binary' >"${LOCAL_PACKAGE}/bin/paperpad"
 printf 'run' >"${LOCAL_PACKAGE}/bin/run.sh"
 printf 'config' >"${LOCAL_PACKAGE}/config.xml"
 printf 'menu' >"${LOCAL_PACKAGE}/menu.json"
 
 prepare_remote() {
     local fake_root="$1"
-    mkdir -p "${fake_root}/extensions/rust_x11_hello/bin"
-    printf 'old-binary' >"${fake_root}/extensions/rust_x11_hello/bin/rust_x11_hello"
-    printf 'old-menu' >"${fake_root}/extensions/rust_x11_hello/menu.json"
-    printf 'retired-stop' >"${fake_root}/extensions/rust_x11_hello/bin/stop.sh"
-    printf 'retired-framebuffer-probe' >"${fake_root}/extensions/rust_x11_hello/bin/probe-fb.sh"
-    printf 'retired-input-probe' >"${fake_root}/extensions/rust_x11_hello/bin/probe-input.sh"
-    printf 'retired-show' >"${fake_root}/extensions/rust_x11_hello/bin/show.sh"
+    mkdir -p "${fake_root}/extensions/paperpad/bin"
+    printf 'old-binary' >"${fake_root}/extensions/paperpad/bin/paperpad"
+    printf 'old-menu' >"${fake_root}/extensions/paperpad/menu.json"
+    printf 'retired-stop' >"${fake_root}/extensions/paperpad/bin/stop.sh"
+    printf 'retired-framebuffer-probe' >"${fake_root}/extensions/paperpad/bin/probe-fb.sh"
+    printf 'retired-input-probe' >"${fake_root}/extensions/paperpad/bin/probe-input.sh"
+    printf 'retired-show' >"${fake_root}/extensions/paperpad/bin/show.sh"
 }
 
 run_update() {
@@ -64,9 +64,9 @@ then
 fi
 grep -Fq 'Usage:' "$EXTRA_ARG_OUTPUT"
 printf 'old-binary' | cmp - \
-    "${EXTRA_ARG_ROOT}/extensions/rust_x11_hello/bin/rust_x11_hello"
+    "${EXTRA_ARG_ROOT}/extensions/paperpad/bin/paperpad"
 test ! -e \
-    "${EXTRA_ARG_ROOT}/extensions/rust_x11_hello/bin/rust_x11_hello.previous"
+    "${EXTRA_ARG_ROOT}/extensions/paperpad/bin/paperpad.previous"
 
 SUCCESS_ROOT="${TEST_TMP_DIR}/success-remote"
 SUCCESS_LOG="${TEST_TMP_DIR}/success.log"
@@ -74,23 +74,23 @@ SUCCESS_OUTPUT="${TEST_TMP_DIR}/success.output"
 prepare_remote "$SUCCESS_ROOT"
 run_update "$SUCCESS_ROOT" "$SUCCESS_LOG" >"$SUCCESS_OUTPUT"
 
-cmp "${LOCAL_PACKAGE}/bin/rust_x11_hello" \
-    "${SUCCESS_ROOT}/extensions/rust_x11_hello/bin/rust_x11_hello"
+cmp "${LOCAL_PACKAGE}/bin/paperpad" \
+    "${SUCCESS_ROOT}/extensions/paperpad/bin/paperpad"
 cmp "${LOCAL_PACKAGE}/menu.json" \
-    "${SUCCESS_ROOT}/extensions/rust_x11_hello/menu.json"
-activation_line="$(awk '$1 == "put" && $3 == "/extensions/rust_x11_hello/bin/rust_x11_hello" { print NR; exit }' "$SUCCESS_LOG")"
-menu_line="$(awk '$1 == "put" && $3 == "/extensions/rust_x11_hello/menu.json" { print NR; exit }' "$SUCCESS_LOG")"
+    "${SUCCESS_ROOT}/extensions/paperpad/menu.json"
+activation_line="$(awk '$1 == "put" && $3 == "/extensions/paperpad/bin/paperpad" { print NR; exit }' "$SUCCESS_LOG")"
+menu_line="$(awk '$1 == "put" && $3 == "/extensions/paperpad/menu.json" { print NR; exit }' "$SUCCESS_LOG")"
 [[ -n "$activation_line" && -n "$menu_line" && "$activation_line" -lt "$menu_line" ]]
 printf 'old-binary' | cmp - \
-    "${SUCCESS_ROOT}/extensions/rust_x11_hello/bin/rust_x11_hello.previous"
-test ! -e "${SUCCESS_ROOT}/extensions/rust_x11_hello/bin/rust_x11_hello.new"
-test ! -e "${SUCCESS_ROOT}/extensions/rust_x11_hello/bin/stop.sh"
-test ! -e "${SUCCESS_ROOT}/extensions/rust_x11_hello/bin/show.sh"
-test ! -e "${SUCCESS_ROOT}/extensions/rust_x11_hello/bin/probe-fb.sh"
-test ! -e "${SUCCESS_ROOT}/extensions/rust_x11_hello/bin/probe-input.sh"
-grep -Fq 'rm /extensions/rust_x11_hello/bin/rust_x11_hello.new --yes' "$SUCCESS_LOG"
-grep -Fq 'rm /extensions/rust_x11_hello/bin/stop.sh --yes' "$SUCCESS_LOG"
-grep -Fq 'rm /extensions/rust_x11_hello/bin/show.sh --yes' "$SUCCESS_LOG"
+    "${SUCCESS_ROOT}/extensions/paperpad/bin/paperpad.previous"
+test ! -e "${SUCCESS_ROOT}/extensions/paperpad/bin/paperpad.new"
+test ! -e "${SUCCESS_ROOT}/extensions/paperpad/bin/stop.sh"
+test ! -e "${SUCCESS_ROOT}/extensions/paperpad/bin/show.sh"
+test ! -e "${SUCCESS_ROOT}/extensions/paperpad/bin/probe-fb.sh"
+test ! -e "${SUCCESS_ROOT}/extensions/paperpad/bin/probe-input.sh"
+grep -Fq 'rm /extensions/paperpad/bin/paperpad.new --yes' "$SUCCESS_LOG"
+grep -Fq 'rm /extensions/paperpad/bin/stop.sh --yes' "$SUCCESS_LOG"
+grep -Fq 'rm /extensions/paperpad/bin/show.sh --yes' "$SUCCESS_LOG"
 if grep -Fq 'rename ' "$SUCCESS_LOG"; then
     printf 'unexpected rename command in successful update\n' >&2
     exit 1
@@ -107,18 +107,18 @@ if run_update "$FAILURE_ROOT" "$FAILURE_LOG" FAKE_FAIL_NEW_ACTIVATION=1 \
 fi
 
 printf 'old-binary' | cmp - \
-    "${FAILURE_ROOT}/extensions/rust_x11_hello/bin/rust_x11_hello"
+    "${FAILURE_ROOT}/extensions/paperpad/bin/paperpad"
 printf 'old-binary' | cmp - \
-    "${FAILURE_ROOT}/extensions/rust_x11_hello/bin/rust_x11_hello.previous"
+    "${FAILURE_ROOT}/extensions/paperpad/bin/paperpad.previous"
 printf 'old-menu' | cmp - \
-    "${FAILURE_ROOT}/extensions/rust_x11_hello/menu.json"
-test -f "${FAILURE_ROOT}/extensions/rust_x11_hello/bin/probe-fb.sh"
-test -f "${FAILURE_ROOT}/extensions/rust_x11_hello/bin/probe-input.sh"
-if grep -Fq ' /extensions/rust_x11_hello/menu.json --replace --verify' "$FAILURE_LOG"; then
+    "${FAILURE_ROOT}/extensions/paperpad/menu.json"
+test -f "${FAILURE_ROOT}/extensions/paperpad/bin/probe-fb.sh"
+test -f "${FAILURE_ROOT}/extensions/paperpad/bin/probe-input.sh"
+if grep -Fq ' /extensions/paperpad/menu.json --replace --verify' "$FAILURE_LOG"; then
     printf 'ERROR: menu published before binary activation succeeded\n' >&2
     exit 1
 fi
-test "$(grep -Fc ' /extensions/rust_x11_hello/bin/rust_x11_hello --replace --verify' \
+test "$(grep -Fc ' /extensions/paperpad/bin/paperpad --replace --verify' \
     "$FAILURE_LOG")" -eq 2
 grep -Fq 'Rollback restored the previous binary.' "$FAILURE_OUTPUT"
 
@@ -129,10 +129,10 @@ prepare_remote "$REMOVAL_FAILURE_ROOT"
 run_update "$REMOVAL_FAILURE_ROOT" "$REMOVAL_FAILURE_LOG" \
     FAKE_FAIL_RETIRED_REMOVAL=show.sh >"$REMOVAL_FAILURE_OUTPUT" 2>&1
 
-cmp "${LOCAL_PACKAGE}/bin/rust_x11_hello" \
-    "${REMOVAL_FAILURE_ROOT}/extensions/rust_x11_hello/bin/rust_x11_hello"
-test ! -e "${REMOVAL_FAILURE_ROOT}/extensions/rust_x11_hello/bin/stop.sh"
-test -e "${REMOVAL_FAILURE_ROOT}/extensions/rust_x11_hello/bin/show.sh"
+cmp "${LOCAL_PACKAGE}/bin/paperpad" \
+    "${REMOVAL_FAILURE_ROOT}/extensions/paperpad/bin/paperpad"
+test ! -e "${REMOVAL_FAILURE_ROOT}/extensions/paperpad/bin/stop.sh"
+test -e "${REMOVAL_FAILURE_ROOT}/extensions/paperpad/bin/show.sh"
 grep -Fq 'WARNING: new menu installed, but retired show.sh cleanup failed.' \
     "$REMOVAL_FAILURE_OUTPUT"
 
@@ -143,10 +143,10 @@ prepare_remote "$STOP_REMOVAL_FAILURE_ROOT"
 run_update "$STOP_REMOVAL_FAILURE_ROOT" "$STOP_REMOVAL_FAILURE_LOG" \
     FAKE_FAIL_RETIRED_REMOVAL=stop.sh >"$STOP_REMOVAL_FAILURE_OUTPUT" 2>&1
 
-cmp "${LOCAL_PACKAGE}/bin/rust_x11_hello" \
-    "${STOP_REMOVAL_FAILURE_ROOT}/extensions/rust_x11_hello/bin/rust_x11_hello"
-test -e "${STOP_REMOVAL_FAILURE_ROOT}/extensions/rust_x11_hello/bin/stop.sh"
-test ! -e "${STOP_REMOVAL_FAILURE_ROOT}/extensions/rust_x11_hello/bin/show.sh"
+cmp "${LOCAL_PACKAGE}/bin/paperpad" \
+    "${STOP_REMOVAL_FAILURE_ROOT}/extensions/paperpad/bin/paperpad"
+test -e "${STOP_REMOVAL_FAILURE_ROOT}/extensions/paperpad/bin/stop.sh"
+test ! -e "${STOP_REMOVAL_FAILURE_ROOT}/extensions/paperpad/bin/show.sh"
 grep -Fq 'WARNING: new menu installed, but retired stop.sh cleanup failed.' \
     "$STOP_REMOVAL_FAILURE_OUTPUT"
 

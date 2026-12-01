@@ -65,7 +65,7 @@ Inspect the actual target dependency graph:
 ```sh
 cargo tree --locked \
   --target armv7-unknown-linux-musleabihf \
-  --package rust_x11_hello
+  --package paperpad
 ```
 
 Determine whether the Kindle binary requires any external C compiler, target sysroot, or native libraries beyond the Rust toolchain.
@@ -177,7 +177,7 @@ cargo build \
   --locked \
   --release \
   --target armv7-unknown-linux-musleabihf \
-  --package rust_x11_hello
+  --package paperpad
 ```
 
 Use the existing `.cargo/config.toml` configuration as the starting point.
@@ -276,7 +276,7 @@ Ensure:
 Keep the canonical executable path:
 
 ```text
-kindle-extension/rust_x11_hello/bin/rust_x11_hello
+kindle-extension/paperpad/bin/paperpad
 ```
 
 ## Phase 7 — Integrate with Makefile

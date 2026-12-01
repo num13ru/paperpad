@@ -82,7 +82,7 @@ regions. Direct command-line use on the Kindle is:
 PAPERPAD_MXCFB_BENCHMARK_WAVEFORM=a2 \
 PAPERPAD_MXCFB_BENCHMARK_REGION=256x256 \
 PAPERPAD_MXCFB_BENCHMARK_FRAMES=60 \
-rust_x11_hello --benchmark-mxcfb
+paperpad --benchmark-mxcfb
 ```
 
 The benchmark works only when `/dev/fb0` reports the validated readable and

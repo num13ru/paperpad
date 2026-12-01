@@ -4,7 +4,7 @@
         <name>Paperpad</name>
         <version>0.1.0</version>
         <author>local</author>
-        <id>rust-x11-hello</id>
+        <id>paperpad</id>
     </information>
     <menus>
         <menu type="json" dynamic="true">menu.json</menu>

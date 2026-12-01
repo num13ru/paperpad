@@ -1,5 +1,9 @@
 # Kindle touch prototype: execution and manual-test plan (Phases 0-3)
 
+This plan describes the original X11 prototype. The examples use the current
+`paperpad` name for paths. The original runs used the legacy names and launcher
+actions from that revision.
+
 ## Scope and intended result
 
 This plan turns the first three phases of the source plan into executable work and device-test checkpoints. It covers:
@@ -21,7 +25,7 @@ Verified on 2026-08-29:
 - there are two Rust unit tests: required event-mask coverage and raw pointer-diagnostic formatting, including a non-primary button and outside-window coordinates;
 - `Cargo.toml` uses `anyhow = "1"` and `x11rb = "0.13"` with no XInput or evdev dependency;
 - the program now uses a blocking X11 event loop, redraws final `Expose` batches, tracks valid `ConfigureNotify` geometry, subscribes core press/release/motion, and logs structured press/release diagnostics without logging normal motion;
-- the repository package, KUAL scripts, Cargo binary, and runtime paths consistently use `rust_x11_hello`;
+- the repository package, KUAL scripts, Cargo binary, and runtime paths share one name;
 - `make build` and `make verify` pass in Docker;
 - the produced artifact is a statically linked 32-bit ARM EABI5 executable with SHA-256 `873550a9518940c308e392d85811c7d5ae54f1124c9c905bbd4df3760c858d5d`;
 - the ARM artifact executes in the emulated ARM Linux build environment and reaches the expected contextual error when `DISPLAY` is absent;
@@ -31,14 +35,14 @@ Verified on 2026-08-29:
 The canonical mapping is now:
 
 ```text
-host package: kindle-extension/rust_x11_hello
-host binary: kindle-extension/rust_x11_hello/bin/rust_x11_hello
-MTP extension: /extensions/rust_x11_hello
-MTP binary: /extensions/rust_x11_hello/bin/rust_x11_hello
-runtime extension: /mnt/us/extensions/rust_x11_hello
-runtime binary: /mnt/us/extensions/rust_x11_hello/bin/rust_x11_hello
-runtime log: /mnt/us/extensions/rust_x11_hello/rust_x11_hello.log
-runtime PID file: /mnt/us/extensions/rust_x11_hello/rust_x11_hello.pid
+host package: kindle-extension/paperpad
+host binary: kindle-extension/paperpad/bin/paperpad
+MTP extension: /extensions/paperpad
+MTP binary: /extensions/paperpad/bin/paperpad
+runtime extension: /mnt/us/extensions/paperpad
+runtime binary: /mnt/us/extensions/paperpad/bin/paperpad
+runtime log: /mnt/us/extensions/paperpad/paperpad.log
+runtime PID file: /mnt/us/extensions/paperpad/paperpad.pid
 ```
 
 No physical run of the new artifact has been performed yet. Compilation, static verification, and the earlier MTP inventory do not prove that this binary launches or receives touch events on the Kindle.
@@ -48,7 +52,7 @@ No physical run of the new artifact has been performed yet. Compilation, static 
 Before installing or launching the build, all of the following must be true:
 
 - the Kindle is jailbroken and KUAL is working;
-- the legacy `/extensions/rust_hello` has been removed, and fresh-install mode confirms `/extensions/rust_x11_hello` does not already exist;
+- the legacy `/extensions/rust_hello` has been removed, and fresh-install mode confirms `/extensions/paperpad` does not already exist;
 - `mtp-rs devices` and `mtp-rs ls /extensions` succeed with the Kindle unlocked and USB accessory access allowed;
 - the ARMv7/EABI5 binary is compatible with the Kindle model;
 - the KUAL environment supplies a working `DISPLAY` and `XAUTHORITY`;
@@ -61,7 +65,7 @@ MTP is the primary install and post-run log-retrieval transport, but it cannot p
 
 ### Implemented repository work
 
-1. One canonical name, `rust_x11_hello`, is used by the Cargo binary, host package, MTP destination, KUAL scripts, log, status file, and PID file.
+1. One canonical name, `paperpad`, is used by the Cargo binary, host package, MTP destination, KUAL scripts, log, status file, and PID file.
 2. The KUAL runner:
 
 - refuses a second launch when the PID resolves to the expected executable;
@@ -74,7 +78,7 @@ MTP is the primary install and post-run log-retrieval transport, but it cannot p
 - removes its PID/watchdog marker only when they still belong to its child.
 
 3. `stop.sh` sends `TERM` only after validating the PID against the expected binary. `show.sh` displays the stable one-line status file rather than the separator at the end of the full log.
-4. `scripts/deploy-kindle-mtp.sh install` refuses an existing canonical extension, verifies each transfer, and uploads `menu.json` last. Update mode requires `--confirm-stopped`, stages the binary, retains `rust_x11_hello.previous`, and attempts rollback if activation fails.
+4. `scripts/deploy-kindle-mtp.sh install` refuses an existing canonical extension, verifies each transfer, and uploads `menu.json` last. Update mode requires `--confirm-stopped`, stages the binary, retains `paperpad.previous`, and attempts rollback if activation fails.
 
 ### Host verification gate
 
@@ -84,12 +88,12 @@ Run in order and stop at the first failure:
 make check
 make build
 make verify
-sh -n kindle-extension/rust_x11_hello/bin/run.sh
-sh -n kindle-extension/rust_x11_hello/bin/show.sh
-sh -n kindle-extension/rust_x11_hello/bin/stop.sh
-jq empty kindle-extension/rust_x11_hello/menu.json
-file kindle-extension/rust_x11_hello/bin/rust_x11_hello
-shasum -a 256 kindle-extension/rust_x11_hello/bin/rust_x11_hello
+sh -n kindle-extension/paperpad/bin/run.sh
+sh -n kindle-extension/paperpad/bin/show.sh
+sh -n kindle-extension/paperpad/bin/stop.sh
+jq empty kindle-extension/paperpad/menu.json
+file kindle-extension/paperpad/bin/paperpad
+shasum -a 256 kindle-extension/paperpad/bin/paperpad
 ```
 
 The `file` result must identify a 32-bit ARM EABI5 statically linked executable. `make verify` must report no dynamic interpreter and no GLIBC symbols. A macOS build is not substitute evidence for these checks.
@@ -102,7 +106,7 @@ The `file` result must identify a 32-bit ARM EABI5 statically linked executable.
 mtp-rs ls /extensions
 ```
 
-Both conditions must hold before continuing: `rust_hello` is absent, and `rust_x11_hello` is absent. If the canonical directory already exists, inspect it and choose deliberate recovery/update steps instead of running fresh-install mode.
+Both conditions must hold before continuing: `rust_hello` is absent, and `paperpad` is absent. If the canonical directory already exists, inspect it and choose deliberate recovery/update steps instead of running fresh-install mode.
 
 2. Install the fully verified package:
 
@@ -111,28 +115,28 @@ scripts/deploy-kindle-mtp.sh install
 ```
 
 3. Record the host checksum printed by the installer. Wait for all MTP operations to complete. If USB/MTP mode blocks KUAL interaction on this firmware, disconnect the cable.
-4. In KUAL, confirm **Rust X11 Hello** contains **Run Rust X11 Hello (90s)**, **Stop Rust X11 Hello**, and **Show Last Result**.
+4. In KUAL, confirm the prototype's menu offers a 90-second run, a stop action, and **Show Last Result**.
 5. Select **Show Last Result** before the first run. “no status yet” is expected and proves the menu/script path without starting the persistent program.
-6. Select **Run Rust X11 Hello (90s)**. Confirm the expected X11 window appears. Do not overwrite package files while it is running.
+6. Select the 90-second run. Confirm the expected X11 window appears. Do not overwrite package files while it is running.
 7. Allow the watchdog to stop the first run. Confirm the window disappears and KUAL/device UI becomes usable.
 8. Reconnect MTP if necessary and retrieve evidence:
 
 ```sh
 KINDLE_EVIDENCE_DIR=artifacts/kindle-runs/phase0
 mkdir -p "$KINDLE_EVIDENCE_DIR"
-mtp-rs get /extensions/rust_x11_hello/rust_x11_hello.log \
-  "$KINDLE_EVIDENCE_DIR/rust_x11_hello.phase0.log"
-mtp-rs get /extensions/rust_x11_hello/rust_x11_hello.status \
-  "$KINDLE_EVIDENCE_DIR/rust_x11_hello.phase0.status"
-mtp-rs get /extensions/rust_x11_hello/bin/rust_x11_hello \
-  "$KINDLE_EVIDENCE_DIR/rust_x11_hello.phase0.deployed"
-mtp-rs ls /extensions/rust_x11_hello
+mtp-rs get /extensions/paperpad/paperpad.log \
+  "$KINDLE_EVIDENCE_DIR/paperpad.phase0.log"
+mtp-rs get /extensions/paperpad/paperpad.status \
+  "$KINDLE_EVIDENCE_DIR/paperpad.phase0.status"
+mtp-rs get /extensions/paperpad/bin/paperpad \
+  "$KINDLE_EVIDENCE_DIR/paperpad.phase0.deployed"
+mtp-rs ls /extensions/paperpad
 shasum -a 256 \
-  kindle-extension/rust_x11_hello/bin/rust_x11_hello \
-  "$KINDLE_EVIDENCE_DIR/rust_x11_hello.phase0.deployed"
+  kindle-extension/paperpad/bin/paperpad \
+  "$KINDLE_EVIDENCE_DIR/paperpad.phase0.deployed"
 ```
 
-The binary checksums must match; `rust_x11_hello.pid`, `rust_x11_hello.watchdog`, and `rust_x11_hello.lock` must be absent; and the log must contain one complete launcher session with an end reason.
+The binary checksums must match; `paperpad.pid`, `paperpad.watchdog`, and `paperpad.lock` must be absent; and the log must contain one complete launcher session with an end reason.
 
 ### Failure and recovery paths
 
@@ -194,28 +198,28 @@ scripts/deploy-kindle-mtp.sh update --confirm-stopped
 Never replace package files while the previous process may still be live.
 
 3. Wait for MTP commands to finish. Disconnect USB if this firmware blocks KUAL while MTP is connected.
-4. Launch **Run Rust X11 Hello (90s)** from KUAL.
+4. Select the prototype's 90-second run in KUAL.
 5. Observe the window for at least 30 seconds. It must remain visible; the removed five-second auto-exit must not occur. Finish observations before the watchdog deadline.
 6. If practical, sleep/wake or briefly cover/uncover the X11 window through a known-safe device action. Confirm an `Expose` redraw only if the X server emits one; absence of an `Expose` during that gesture is inconclusive.
 7. Touching the window is not interpreted as logical UI input yet. For this phase, only stability matters.
-8. If KUAL remains reachable, test **Stop Rust X11 Hello** once. Otherwise allow the 90-second watchdog to stop the child.
+8. If KUAL remains reachable, test the prototype's stop action once. Otherwise allow the 90-second watchdog to stop the child.
 9. Confirm the window disappears and KUAL/device UI becomes usable. Reconnect MTP and retrieve the completed log/status:
 
 ```sh
 KINDLE_EVIDENCE_DIR=artifacts/kindle-runs/phase1
 mkdir -p "$KINDLE_EVIDENCE_DIR"
-mtp-rs get /extensions/rust_x11_hello/rust_x11_hello.log \
-  "$KINDLE_EVIDENCE_DIR/rust_x11_hello.phase1.log" --replace
-mtp-rs get /extensions/rust_x11_hello/rust_x11_hello.status \
-  "$KINDLE_EVIDENCE_DIR/rust_x11_hello.phase1.status" --replace
-mtp-rs ls /extensions/rust_x11_hello
+mtp-rs get /extensions/paperpad/paperpad.log \
+  "$KINDLE_EVIDENCE_DIR/paperpad.phase1.log" --replace
+mtp-rs get /extensions/paperpad/paperpad.status \
+  "$KINDLE_EVIDENCE_DIR/paperpad.phase1.status" --replace
+mtp-rs ls /extensions/paperpad
 ```
 
-10. Confirm the launcher recorded the end reason and `rust_x11_hello.pid` is absent. Launch and stop once more to prove restartability.
+10. Confirm the launcher recorded the end reason and `paperpad.pid` is absent. Launch and stop once more to prove restartability.
 
 ### Failure and recovery paths
 
-- **Immediate exit**: after the run ends, retrieve `rust_x11_hello.log` with MTP and preserve the first connection/event-loop error; do not hide it behind cleanup errors.
+- **Immediate exit**: after the run ends, retrieve `paperpad.log` with MTP and preserve the first connection/event-loop error; do not hide it behind cleanup errors.
 - **Watchdog deadline passes but the window/process remains**: do not relaunch or overwrite the binary. Use the previously proved recovery method and mark the persistence gate failed. MTP file transfer by itself cannot kill the process.
 - **Frozen-looking e-ink image but the process is gone**: an X11 resource should disappear when the connection closes, but pixels can remain visually stale. Return Home or sleep/wake to request a normal system redraw before considering reboot.
 - **Optional `TERM` stop does not work**: verify the PID and executable path, retry `TERM`, then use `KILL` only on the verified PID as a last recovery step. Preserve the log.
@@ -305,8 +309,8 @@ Firmware:
 Orientation:
 Reported X11 width x height:
 Host binary checksum/commit:
-MTP extension path: /extensions/rust_x11_hello
-Runtime extension path: /mnt/us/extensions/rust_x11_hello
+MTP extension path: /extensions/paperpad
+Runtime extension path: /mnt/us/extensions/paperpad
 Date/time:
 ```
 
@@ -315,10 +319,10 @@ Date/time:
 ```sh
 KINDLE_EVIDENCE_DIR=artifacts/kindle-runs/phase3
 mkdir -p "$KINDLE_EVIDENCE_DIR"
-mtp-rs ls /extensions/rust_x11_hello
-mtp-rs ls /extensions/rust_x11_hello/bin
-mtp-rs get /extensions/rust_x11_hello/rust_x11_hello.log \
-  "$KINDLE_EVIDENCE_DIR/rust_x11_hello.before-phase3.log"
+mtp-rs ls /extensions/paperpad
+mtp-rs ls /extensions/paperpad/bin
+mtp-rs get /extensions/paperpad/paperpad.log \
+  "$KINDLE_EVIDENCE_DIR/paperpad.before-phase3.log"
 ```
 
 If there is no prior log, record that fact instead of treating it as a deployment failure. Do not download or replace a log while the app is writing it.
@@ -350,17 +354,17 @@ Repeat T1 and T2 once after stopping and relaunching the app.
 2. Reconnect MTP if necessary and retrieve the complete post-run log plus a readback of the deployed binary:
 
 ```sh
-mtp-rs get /extensions/rust_x11_hello/rust_x11_hello.log \
-  "$KINDLE_EVIDENCE_DIR/rust_x11_hello.phase3.log" --replace
-mtp-rs get /extensions/rust_x11_hello/bin/rust_x11_hello \
-  "$KINDLE_EVIDENCE_DIR/rust_x11_hello.phase3.deployed" --replace
-mtp-rs ls /extensions/rust_x11_hello
+mtp-rs get /extensions/paperpad/paperpad.log \
+  "$KINDLE_EVIDENCE_DIR/paperpad.phase3.log" --replace
+mtp-rs get /extensions/paperpad/bin/paperpad \
+  "$KINDLE_EVIDENCE_DIR/paperpad.phase3.deployed" --replace
+mtp-rs ls /extensions/paperpad
 shasum -a 256 \
-  kindle-extension/rust_x11_hello/bin/rust_x11_hello \
-  "$KINDLE_EVIDENCE_DIR/rust_x11_hello.phase3.deployed"
+  kindle-extension/paperpad/bin/paperpad \
+  "$KINDLE_EVIDENCE_DIR/paperpad.phase3.deployed"
 ```
 
-3. Require matching binary checksums, a launcher session header for this run, and no remaining `rust_x11_hello.pid`. If the log contains earlier appended sessions, preserve the whole file and identify the tested session by its launcher timestamp/header.
+3. Require matching binary checksums, a launcher session header for this run, and no remaining `paperpad.pid`. If the log contains earlier appended sessions, preserve the whole file and identify the tested session by its launcher timestamp/header.
 4. For each normal tap, check:
 
 - press precedes release;
@@ -371,7 +375,7 @@ shasum -a 256 \
 - the event window ID matches the created application window;
 - no panic, connection failure, or unexpected process exit occurs.
 
-5. Relaunch and repeat T1/T2 once. After the second clean stop, retrieve the log again as `rust_x11_hello.phase3.relaunch.log` and tie both sessions to the same binary checksum.
+5. Relaunch and repeat T1/T2 once. After the second clean stop, retrieve the log again as `paperpad.phase3.relaunch.log` and tie both sessions to the same binary checksum.
 6. Preserve the complete logs, checksum, commit, and device metadata before any next build. Do not keep only a screenshot or the last `eips` line.
 
 ### Interpreting failures without jumping to a fallback

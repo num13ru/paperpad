@@ -61,7 +61,7 @@ deploy an update while a run may still be active.
 
 For each run, record backend, firmware, deployed SHA-256, command order,
 physical observations (photos if available), and whether Exit or the watchdog
-ended it. Retrieve `rust_x11_hello.log` and `rust_x11_hello.status` after the
+ended it. Retrieve `paperpad.log` and `paperpad.status` after the
 run; retain PaperSpoon's command/action log separately if available. The
 Kindle log proves update submission and X11 input delivery, not exact panel
 pixels or receipt of semantic actions by PaperSpoon.

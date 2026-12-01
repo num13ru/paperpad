@@ -116,7 +116,7 @@ fn install_signal_handlers() -> Result<()> {
 
 fn run() -> Result<()> {
     if env::args_os().nth(1).is_some() {
-        bail!("usage: rust_x11_hello");
+        bail!("usage: paperpad");
     }
 
     #[cfg(target_os = "linux")]

@@ -55,7 +55,7 @@ times in all measured scenarios.
 
 ### Build audit
 
-`cargo tree --locked --target armv7-unknown-linux-musleabihf --package rust_x11_hello`
+`cargo tree --locked --target armv7-unknown-linux-musleabihf --package paperpad`
 resolves `anyhow` 1.0.102, `libc` 0.2.186, and the local `paper-protocol`
 crate. The Kindle build uses the Rust target standard library, the bundled
 musl runtime, and `rust-lld` through `.cargo/config.toml`. Neither registry

@@ -4,11 +4,11 @@
 
 Use the pinned Nix environment for `make check build verify`. The default
 build produces a verified static ARMv7 binary at
-`kindle-extension/rust_x11_hello/bin/rust_x11_hello`. Use the
+`kindle-extension/paperpad/bin/paperpad`. Use the
 [build guide](docs/containerless-kindle-build.md) for other toolchains.
 
 Keep every PaperPad KUAL launcher in the single group named **PaperPad**.
-The canonical extension is `/extensions/rust_x11_hello`. Publish launchers
+The canonical extension is `/extensions/paperpad`. Publish launchers
 through its menu and run `make check-menu` after editing it.
 
 ## Source Code Editing
@@ -40,8 +40,7 @@ PaperPad receives opaque Mono1 or Gray8 frames and sends viewport-relative
 touch events. Keep device-local Exit available when disconnected.
 PaperSpoon decodes JPEGs before sending pixels. Keep framebuffer types
 independent of transport and display lifecycle. PaperPad uses native MXCFB
-and evdev. The `rust_x11_hello` package and extension paths provide deployment
-compatibility.
+and evdev.
 
 ## Kindle deployment
 
@@ -53,7 +52,7 @@ PaperSpoon-only changes can be checked on the host.
   identify the target. Use the verified default Nix build for deployment.
 - Use `scripts/deploy-kindle-mtp.sh install` for a fresh extension or
   `scripts/deploy-kindle-mtp.sh update` for an existing one. When a retained
-  `bin/rust_x11_hello.previous` blocks an update, archive it and remove that
+  `bin/paperpad.previous` blocks an update, archive it and remove that
   file before retrying. A single accessible Kindle authorizes this workflow.
 - Before updating, compare the host binary SHA-256 with an independent MTP
   readback. Skip the transfer when the binary and extension support files
@@ -69,7 +68,7 @@ Keep the README focused on running the app. Put operational details in
 historical compression results in `docs/benchmarks/`.
 
 Before an agent-directed device run, preserve any needed evidence and clear
-`rust_x11_hello.log` and `paperpad.latency.jsonl`. After stopping the run,
+`paperpad.log` and `paperpad.latency.jsonl`. After stopping the run,
 read back only the records needed for the claim. Store device logs and status
 snapshots outside the checkout in a task-specific temporary directory.
 Summarize relevant evidence and remove temporary raw logs unless the user

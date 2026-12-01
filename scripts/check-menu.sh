@@ -7,7 +7,7 @@ if [ "$#" -gt 1 ]; then
     exit 2
 fi
 
-MENU_JSON="${1:-kindle-extension/rust_x11_hello/menu.json}"
+MENU_JSON="${1:-kindle-extension/paperpad/menu.json}"
 
 if [ ! -r "$MENU_JSON" ]; then
     echo "menu file is not readable: $MENU_JSON" >&2

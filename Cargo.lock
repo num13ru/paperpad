@@ -2022,6 +2022,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "paperpad"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "paper-latency",
+ "paper-protocol",
+]
+
+[[package]]
 name = "paperspoon"
 version = "0.1.0"
 dependencies = [
@@ -2529,16 +2539,6 @@ name = "rgb"
 version = "0.8.53"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
-
-[[package]]
-name = "rust_x11_hello"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "libc",
- "paper-latency",
- "paper-protocol",
-]
 
 [[package]]
 name = "rustc-hash"

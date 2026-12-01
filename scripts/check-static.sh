@@ -2,7 +2,7 @@
 set -euo pipefail
 export LC_ALL=C
 
-BIN="${1:-kindle-extension/rust_x11_hello/bin/rust_x11_hello}"
+BIN="${1:-kindle-extension/paperpad/bin/paperpad}"
 case "$BIN" in
     /*) ;;
     *) BIN="./$BIN" ;;
