@@ -1,4 +1,4 @@
-# Plan: Turn `rust_x11_hello` into a Kindle touch-input prototype
+# Plan: Turn the original Rust X11 project into a Kindle touch-input prototype
 
 ## Goal
 
@@ -468,7 +468,7 @@ commands in this phase.
 ### Transport
 
 - Kindle opens one TCP connection to the companion address on launch
-  (same `RUST_X11_HELLO_COMPANION` override; default USBNetwork static host,
+  (same companion host override, now `PAPERPAD_COMPANION`; default USBNetwork static host,
   unusable on this PW6 — Wi-Fi is the working transport).
 - The connection stays open for the run; each activation writes one
   `event action=<id>;` line over it.

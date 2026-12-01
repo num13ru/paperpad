@@ -550,7 +550,7 @@ Keep the existing explicit IP path while developing.
 For example:
 
 ```text
-RUST_X11_HELLO_COMPANION=192.168.0.12
+PAPERPAD_COMPANION=192.168.0.12
 ```
 
 should continue to bypass discovery.
@@ -644,7 +644,7 @@ Host-only tests cannot establish discovery viability.
 Configure:
 
 ```text
-RUST_X11_HELLO_COMPANION=192.168.0.12
+PAPERPAD_COMPANION=192.168.0.12
 ```
 
 Verify:

@@ -6,7 +6,7 @@ use paper_protocol::v3;
 
 use crate::live_now_playing::ProviderKind;
 
-/// Default TCP port. Must match `rust_x11_hello`'s `COMPANION_PORT`.
+/// Default TCP port. Must match PaperPad's `COMPANION_PORT`.
 pub(crate) const DEFAULT_PORT: u16 = paper_protocol::DEFAULT_TCP_PORT;
 /// Default log file name for received activation lines.
 pub(crate) const DEFAULT_LOG_FILE: &str = "paperspoon.log";

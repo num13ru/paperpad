@@ -2,11 +2,11 @@
 set -euo pipefail
 
 MTP_RS_BIN="${MTP_RS_BIN:-mtp-rs}"
-LOCAL_EXT="${LOCAL_EXT:-kindle-extension/rust_x11_hello}"
-LOCAL_BIN="${LOCAL_EXT}/bin/rust_x11_hello"
-REMOTE_EXT="/extensions/rust_x11_hello"
+LOCAL_EXT="${LOCAL_EXT:-kindle-extension/paperpad}"
+LOCAL_BIN="${LOCAL_EXT}/bin/paperpad"
+REMOTE_EXT="/extensions/paperpad"
 REMOTE_BIN_DIR="${REMOTE_EXT}/bin"
-REMOTE_BIN="${REMOTE_BIN_DIR}/rust_x11_hello"
+REMOTE_BIN="${REMOTE_BIN_DIR}/paperpad"
 REMOTE_STAGED_BIN="${REMOTE_BIN}.new"
 REMOTE_PREVIOUS_BIN="${REMOTE_BIN}.previous"
 
@@ -19,8 +19,8 @@ Usage:
   scripts/deploy-kindle-mtp.sh install
   scripts/deploy-kindle-mtp.sh update
 
-install refuses to touch an existing /extensions/rust_x11_hello.
-update retains the previous binary as rust_x11_hello.previous using verified
+install refuses to touch an existing /extensions/paperpad.
+update retains the previous binary as paperpad.previous using verified
 MTP readback/copy; it refuses to overwrite that backup.
 EOF
 }
@@ -103,7 +103,7 @@ fi
 case "$MODE" in
     install)
         mtp ls /extensions >/dev/null
-        if remote_name_exists /extensions rust_x11_hello; then
+        if remote_name_exists /extensions paperpad; then
             printf 'ERROR: %s already exists; install mode refuses replacement\n' "$REMOTE_EXT" >&2
             exit 1
         fi
@@ -116,11 +116,11 @@ case "$MODE" in
         ;;
     update)
         mtp ls "$REMOTE_BIN_DIR" >/dev/null
-        if ! remote_name_exists "$REMOTE_BIN_DIR" rust_x11_hello; then
+        if ! remote_name_exists "$REMOTE_BIN_DIR" paperpad; then
             printf 'ERROR: installed binary is missing: %s\n' "$REMOTE_BIN" >&2
             exit 1
         fi
-        if remote_name_exists "$REMOTE_BIN_DIR" rust_x11_hello.previous; then
+        if remote_name_exists "$REMOTE_BIN_DIR" paperpad.previous; then
             printf 'ERROR: retained backup already exists: %s\n' "$REMOTE_PREVIOUS_BIN" >&2
             printf 'Download and remove or rename it explicitly before another update.\n' >&2
             exit 1
@@ -128,8 +128,8 @@ case "$MODE" in
 
         mtp put "$LOCAL_BIN" "$REMOTE_STAGED_BIN" --replace --verify
 
-        UPDATE_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rust-x11-hello-update.XXXXXX")"
-        PREVIOUS_LOCAL_BIN="${UPDATE_TMP_DIR}/rust_x11_hello.previous"
+        UPDATE_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/paperpad-update.XXXXXX")"
+        PREVIOUS_LOCAL_BIN="${UPDATE_TMP_DIR}/paperpad.previous"
         mtp get "$REMOTE_BIN" "$PREVIOUS_LOCAL_BIN"
         mtp put "$PREVIOUS_LOCAL_BIN" "$REMOTE_PREVIOUS_BIN" --verify
 
@@ -156,4 +156,4 @@ mtp ls "$REMOTE_EXT" --recursive
 printf '\nHost artifact checksum:\n'
 shasum -a 256 "$LOCAL_BIN"
 printf '\nDeployment transfer completed with mtp-rs readback verification.\n'
-printf 'Runtime path: /mnt/us/extensions/rust_x11_hello/bin/rust_x11_hello\n'
+printf 'Runtime path: /mnt/us/extensions/paperpad/bin/paperpad\n'

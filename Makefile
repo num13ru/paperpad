@@ -12,7 +12,7 @@ WORKDIR := /work
 CONTAINER_BACKEND := $(notdir $(CONTAINER_CLI))
 CARGO_CACHE_DIR ?= $(CURDIR)/.cache/cargo/$(CONTAINER_BACKEND)
 IMAGE_STAMP := target/.container-image-$(CONTAINER_BACKEND)
-MENU_JSON := kindle-extension/rust_x11_hello/menu.json
+MENU_JSON := kindle-extension/paperpad/menu.json
 
 CONTAINER_PROXY_BUILD_ARGS :=
 CONTAINER_PROXY_RUN_ARGS :=
@@ -50,7 +50,7 @@ check: check-menu check-toolchain
 	cargo check --workspace
 	cargo clippy --workspace --all-targets -- -D warnings
 	cargo test --workspace
-	sh -n kindle-extension/rust_x11_hello/bin/run.sh
+	sh -n kindle-extension/paperpad/bin/run.sh
 	bash -n scripts/build-kindle-armv7hf.sh
 	bash -n scripts/check-static.sh
 	bash -n scripts/deploy-kindle-mtp.sh
@@ -151,4 +151,4 @@ clean-target:
 
 clean:
 	rm -rf target logs
-	rm -f kindle-extension/rust_x11_hello/bin/rust_x11_hello
+	rm -f kindle-extension/paperpad/bin/paperpad

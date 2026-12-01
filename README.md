@@ -23,7 +23,7 @@ nix develop .#mbx -c make check build verify
 ```
 
 The verified static ARMv7 binary is written to
-`kindle-extension/rust_x11_hello/bin/rust_x11_hello`.
+`kindle-extension/paperpad/bin/paperpad`.
 See the [Kindle build guide](docs/containerless-kindle-build.md) for alternate
 backends and cache management.
 
@@ -77,9 +77,10 @@ For an existing installation, use the update command.
 scripts/deploy-kindle-mtp.sh update
 ```
 
-An update keeps the previous binary as `bin/rust_x11_hello.previous`. Archive
-or remove the existing rollback copy before a subsequent update. Both commands
-verify the transferred files and publish the menu last.
+The Kindle extension is installed at `/extensions/paperpad`. An update keeps
+the previous binary as `bin/paperpad.previous`. Archive or remove the existing
+rollback copy before a subsequent update. Both commands verify the transferred
+files and publish the menu last.
 
 ### Launch from KUAL
 
@@ -130,8 +131,8 @@ networks that block discovery.
 | `PAPERPAD_MXCFB_WAVEFORM` | `du`, `gc16`, `a2`, or `du4` |
 | `PAPERPAD_EXT_DIR` | Launcher extension directory |
 
-On Kindle, the launcher writes `rust_x11_hello.status` and
-`rust_x11_hello.log` in the extension directory.
+On Kindle, the launcher writes `paperpad.status` and `paperpad.log` in the
+extension directory.
 
 ## Project layout
 

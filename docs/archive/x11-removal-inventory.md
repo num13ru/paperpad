@@ -27,16 +27,14 @@ remain limited to the checks recorded here and in the evidence archive.
 | Diagnostics and analysis | New runtime traces use backend-neutral `input_received`; `scripts/analyze-latency.py` accepts historical `x11_received` traces as a fallback. | Preserve the compatibility fallback while native input adopts `input_received`; do not rewrite retained historical evidence. |
 | Documentation | `README.md` and `AGENTS.md` describe the X11-free native architecture. Archived plans and evidence preserve historical X11 results. | Do not rewrite archived evidence or remove analyzer compatibility for historical traces. |
 
-The package, binary, extension directory, and KUAL identifier still contain
-`rust_x11_hello`. Those names are not an X11 runtime dependency. Renaming them
-would expand deployment and rollback risk and is not required by the removal
-plan.
+The package, binary, extension directory, and KUAL identifier kept the original
+X11 project name during this migration. They were later renamed to `paperpad`.
 
 ## Complexity report
 
 The baseline is `c95876e`, the commit immediately before the X11-removal plan.
 Line and module measurements cover tracked Rust files under `src/`; dependency
-measurements use the root `rust_x11_hello` package's normal `cargo tree`.
+measurements use the root package's normal `cargo tree`.
 
 | Metric | Baseline | Native-only result |
 | --- | ---: | ---: |

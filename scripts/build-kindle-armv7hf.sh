@@ -2,8 +2,8 @@
 set -euo pipefail
 
 TARGET="armv7-unknown-linux-musleabihf"
-BIN_NAME="rust_x11_hello"
-EXT_DIR="kindle-extension/rust_x11_hello"
+BIN_NAME="paperpad"
+EXT_DIR="kindle-extension/paperpad"
 DEPLOY_BIN="${EXT_DIR}/bin/${BIN_NAME}"
 
 for dependency in rustc cargo jq file; do

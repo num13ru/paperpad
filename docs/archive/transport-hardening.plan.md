@@ -1,4 +1,4 @@
-Implement the next transport-hardening milestone for rust_x11_hello: automatic companion discovery plus application-level event acknowledgements.
+Implement automatic companion discovery and application-level event acknowledgements for PaperPad.
 
 Before changing code:
 
@@ -12,7 +12,7 @@ Architecture decisions
 - Keep the persistent bidirectional TCP connection for events, ACKs, and display commands.
 - Use UDP only to discover the companion on the local IPv4 subnet.
 - Do not introduce Tokio or another async runtime; the traffic rate does not justify it.
-- Preserve explicit host/port overrides. An explicit RUST_X11_HELLO_COMPANION always takes precedence over discovery.
+- Preserve explicit host and port overrides. The companion host override, now `PAPERPAD_COMPANION`, takes precedence over discovery.
 - Remove 192.168.15.201 as the default Wi-Fi runtime destination. USBNetwork is unavailable on this Paperwhite 6.
 - Keep the X11 event loop responsive. Discovery, ACK waiting, reconnects, and retry delays must not block it.
 - Companion identity is not authentication. Document that automatic discovery is safe only on a trusted LAN.
@@ -46,7 +46,7 @@ Do not use timestamps as event identifiers. The Kindle clock may be wrong. Use a
 
 Discovery
 
-1. If RUST_X11_HELLO_COMPANION is explicitly set, resolve it with ToSocketAddrs and skip discovery.
+1. If the companion host override is set, resolve it with ToSocketAddrs and skip discovery.
 2. Otherwise send bounded UDP broadcast discovery requests on a dedicated port, separate from TCP port 5581.
 3. Use std::net::UdpSocket unless testing proves that socket2 is necessary.
 4. Send a small bounded number of probes with bounded timeouts; do not loop indefinitely.
@@ -174,7 +174,7 @@ Only after the operator confirms the existing process/window is stopped:
 1. Follow AGENTS.md update procedure and retain the verified `.previous` binary.
 2. Verify MTP readback SHA-256 matches the host artifact.
 3. Start the Rust companion without supplying the Mac IP.
-4. Launch “Run Rust X11 Hello (WiFi).”
+4. Launch the prototype's Wi-Fi action in KUAL.
 5. Confirm discovery offer, TCP handshake, and companion identity in logs.
 6. Activate all six actions and prove:
    - one persistent TCP connection;

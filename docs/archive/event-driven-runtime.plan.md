@@ -213,7 +213,7 @@ Target: `src/net/mod.rs` and any narrow transport helpers required.
   artifact has SHA-256 `9fc08f3cb20bf7286508e282fc72fa67a5dca2607584456a84528284561db37d`.
 - The single connected Kindle was updated with the canonical MTP script. Independent
   readback matched the host hash; the prior binary is retained as `.previous`.
-  Ephemeral runtime/latency logs were removed and `rust_x11_hello.status` was preserved.
+  Ephemeral runtime and latency logs were removed and the launcher status file was preserved.
 - The user subsequently verified the deployed version on device on 2026-11-16. This
   operator confirmation does not extend to Paperwhite eventfd behavior, prompt wakeup,
   signal handling, framebuffer restoration, or performance; those remain unverified.
@@ -268,7 +268,7 @@ Target: `src/mxcfb/backend.rs`, `src/runtime.rs`, `src/net/mod.rs`.
 - `MxcfbDisplayBackend` owns and exposes its one-shot startup reassertion deadline. The startup connection worker now uses an interruptible `Condvar` deadline; intentional discovery, reconnect, connect, and write timeouts remain unchanged.
 - `make check`, Clippy with warnings denied, and `git diff --check` passed on macOS. All 224 host tests passed. In the Linux builder, 168 tests passed when skipping only the two pre-existing exact `SO_SNDTIMEO` assertions; the unfiltered run failed only because Linux returned 152 ms for the requested 150 ms. All new event-loop, level-readiness, deadline, stop-wake, and early-signal tests passed.
 - `make build PROXY=false` and `make verify PROXY=false` passed. The static ARM EABI5 artifact has SHA-256 `7732a4dfa03fe1b991515fe4fd715607b0bdab0a0312153f3cb2d4fef683776b`.
-- The single connected Kindle was updated with the canonical MTP script. Independent readback matched the host hash; the retained `.previous` binary matched the A–C hash `9fc08f3cb20bf7286508e282fc72fa67a5dca2607584456a84528284561db37d`. Append-style logs were removed and `rust_x11_hello.status` was preserved before physical validation.
+- The single connected Kindle was updated with the canonical MTP script. Independent readback matched the host hash; the retained `.previous` binary matched the A–C hash `9fc08f3cb20bf7286508e282fc72fa67a5dca2607584456a84528284561db37d`. Append-style logs were removed and the launcher status file was preserved before physical validation.
 - The connected **Test MXCFB TERM cleanup (15s)** run stopped through the signal path, released `EVIOCGRAB`, restored the full framebuffer snapshot, and exited 0; the operator confirmed the stock UI returned. The log also contains native evdev Press/Release pairs for the matching deployment. See `docs/archive/mxcfb-device-evidence.md`.
 - A second run with PaperSpoon stopped remained disconnected through repeated discovery failures. TERM produced `stopped reason=signal` before the in-flight discovery attempt completed, followed by explicit grab release, full-snapshot restoration, exit 0, and operator-confirmed stock UI return.
 - A disconnected **Run Paperpad (5m)** run recorded a bottom-strip Press/Release pair, `ui action=activate system=exit`, and `stopped reason=local_exit`, followed by explicit grab release, full-snapshot restoration, exit 0, and operator-confirmed stock UI return.

@@ -4,7 +4,7 @@
 *.latency.jsonl
 /latency*.csv
 .DS_Store
-/kindle-extension/rust_x11_hello/bin/rust_x11_hello
+/kindle-extension/paperpad/bin/paperpad
 /target
 /logs
 # Rust quality reports

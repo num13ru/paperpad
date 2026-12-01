@@ -40,7 +40,7 @@ case "$command_name" in
         source_path="$1"
         destination_path="$(remote_path "$2")"
         if [[ "${FAKE_FAIL_NEW_ACTIVATION:-0}" == 1 \
-            && "$2" == "/extensions/rust_x11_hello/bin/rust_x11_hello" \
+            && "$2" == "/extensions/paperpad/bin/paperpad" \
             && "$(<"$source_path")" == new-binary ]]; then
             printf 'fake-mtp-rs: forced activation failure\n' >&2
             exit 1

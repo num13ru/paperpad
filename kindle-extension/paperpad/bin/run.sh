@@ -1,12 +1,12 @@
 #!/bin/sh
 
-EXT_DIR="${PAPERPAD_EXT_DIR:-/mnt/us/extensions/rust_x11_hello}"
-BIN="$EXT_DIR/bin/rust_x11_hello"
-LOG="$EXT_DIR/rust_x11_hello.log"
+EXT_DIR="${PAPERPAD_EXT_DIR:-/mnt/us/extensions/paperpad}"
+BIN="$EXT_DIR/bin/paperpad"
+LOG="$EXT_DIR/paperpad.log"
 LATENCY_LOG="$EXT_DIR/paperpad.latency.jsonl"
-PID_FILE="$EXT_DIR/rust_x11_hello.pid"
-STATUS_FILE="$EXT_DIR/rust_x11_hello.status"
-LOCK_DIR="$EXT_DIR/rust_x11_hello.lock"
+PID_FILE="$EXT_DIR/paperpad.pid"
+STATUS_FILE="$EXT_DIR/paperpad.status"
+LOCK_DIR="$EXT_DIR/paperpad.lock"
 LOCK_OWNER_FILE="$LOCK_DIR/launcher.pid"
 # The normal KUAL action leaves this unset for UDP discovery. An explicit host
 # remains available as a manual diagnostic override.
@@ -159,7 +159,7 @@ trap 'forward_signal TERM' TERM
 
 if [ ! -f "$BIN" ]; then
     echo "ERROR: binary file does not exist: $BIN" >> "$LOG"
-    echo "Install the MTP extension at /extensions/rust_x11_hello" >> "$LOG"
+    echo "Install the MTP extension at /extensions/paperpad" >> "$LOG"
     echo "========================================" >> "$LOG"
     write_status "ERROR missing binary"
     show_status "ERROR missing binary"
