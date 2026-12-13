@@ -8,16 +8,13 @@ use std::time::{Duration, Instant};
 
 use paperspoon::operator::OperatorCommand;
 use paperspoon::operator_log;
-use paperspoon::tui::app::{AppContext, Effect as TuiEffect, TuiApp, TuiKey};
+use paperspoon::tui::app::{AppContext, Effect as TuiEffect, TuiApp};
 use paperspoon::tui::view;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::cursor;
 use ratatui::crossterm::{
-    event::{
-        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
-        KeyModifiers, MouseButton, MouseEventKind,
-    },
+    event::{self, DisableMouseCapture, EnableMouseCapture, Event, MouseButton, MouseEventKind},
     execute,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -73,52 +70,7 @@ impl Drop for TuiTerminalGuard {
 }
 
 /// Translate a crossterm key event into a TUI key, or None to ignore.
-fn translate_key(key: KeyEvent, editing: bool) -> Option<TuiKey> {
-    if key.kind == KeyEventKind::Release
-        || (key.kind == KeyEventKind::Repeat && key.code == KeyCode::Enter)
-    {
-        return None;
-    }
-    match key.code {
-        KeyCode::Enter => Some(TuiKey::Enter),
-        KeyCode::Esc => Some(TuiKey::Esc),
-        KeyCode::Backspace => Some(TuiKey::Backspace),
-        KeyCode::Tab => Some(if key.modifiers.contains(KeyModifiers::SHIFT) {
-            TuiKey::TabBackward
-        } else {
-            TuiKey::TabForward
-        }),
-        KeyCode::BackTab => Some(TuiKey::TabBackward),
-        KeyCode::Up => Some(TuiKey::Up),
-        KeyCode::Down => Some(TuiKey::Down),
-        KeyCode::Left => Some(TuiKey::Left),
-        KeyCode::Right => Some(TuiKey::Right),
-        KeyCode::PageUp => Some(TuiKey::PageUp),
-        KeyCode::PageDown => Some(TuiKey::PageDown),
-        KeyCode::Home => Some(TuiKey::Home),
-        KeyCode::End => Some(TuiKey::End),
-        KeyCode::Char(_)
-            if key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-        {
-            None
-        }
-        KeyCode::Char('f' | 'F') if !editing => Some(TuiKey::FollowToggle),
-        KeyCode::Char('c' | 'C') if !editing && key.kind == KeyEventKind::Press => {
-            Some(TuiKey::CopyLog)
-        }
-        KeyCode::Char('q' | 'Q') if !editing => Some(TuiKey::Quit),
-        KeyCode::Char(character) => Some(TuiKey::Char(character)),
-        _ => None,
-    }
-}
-
-/// Handle Ctrl+C as a raw-mode key event: quit immediately regardless of
-/// editor state.
-fn is_ctrl_c(key: KeyEvent) -> bool {
-    key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c')
-}
+mod keys;
 
 #[cfg(target_os = "macos")]
 fn copy_to_clipboard(text: &str) -> io::Result<&'static str> {
@@ -168,160 +120,37 @@ fn run_tui_event_loop(
     let mut last_status_poll = Instant::now() - Duration::from_secs(1);
     let mut hits = view::HitAreas::default();
     let mut pending = 0usize;
-    let mut visible_target = None;
-    let mut live_status = String::new();
+    let mut display = ConsoleDisplay::default();
     let mut dirty = true;
     let mut last_log = (0, 0);
-    let mut last_header = ("", String::new());
 
     loop {
         // Signal-based shutdown (SIGINT/SIGTERM).
         if status.stopping() {
             return Ok(());
         }
-        for outcome in outcome_rx.try_iter().take(COMMAND_QUEUE_CAPACITY + 1) {
-            dirty = true;
-            pending = pending.saturating_sub(1);
-            if pending == 0 {
-                app.set_status(outcome.unwrap_or_else(|error| error));
-            } else {
-                app.set_status(format!("{pending} commands pending"));
-            }
-        }
+        dirty |= drain_outcomes(app, outcome_rx, &mut pending);
 
         if event::poll(Duration::from_millis(50))? {
             dirty = true;
-            let effect = match event::read()? {
-                Event::Key(key) => {
-                    if key.kind != KeyEventKind::Release && is_ctrl_c(key) {
-                        return Ok(());
-                    }
-                    translate_key(key, app.is_editing()).and_then(|key| app.handle_key(key))
-                }
-                Event::Mouse(mouse) => match mouse.kind {
-                    MouseEventKind::Down(MouseButton::Left)
-                        if hits.log_contains(mouse.column, mouse.row) =>
-                    {
-                        if let Some(point) = hits.log_point(mouse.column, mouse.row) {
-                            app.begin_log_selection(point, hits.log_start());
-                        }
-                        None
-                    }
-                    MouseEventKind::Down(MouseButton::Left) => hits
-                        .button_at(mouse.column, mouse.row)
-                        .and_then(|(group, button)| app.click_button(group, button)),
-                    MouseEventKind::Drag(MouseButton::Left)
-                    | MouseEventKind::Up(MouseButton::Left) => {
-                        if let Some(point) = hits.log_point(mouse.column, mouse.row) {
-                            app.extend_log_selection(point);
-                        }
-                        if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
-                            app.finish_log_selection();
-                        }
-                        None
-                    }
-                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                        if hits.log_contains(mouse.column, mouse.row) =>
-                    {
-                        app.scroll_log_by(if mouse.kind == MouseEventKind::ScrollUp {
-                            -3
-                        } else {
-                            3
-                        });
-                        None
-                    }
-                    _ => None,
-                },
-                Event::Resize(_, _) => {
-                    hits = view::HitAreas::default();
-                    None
-                }
-                _ => None,
-            };
-            if let Some(effect) = effect {
-                let error = match effect {
-                    TuiEffect::Quit => return Ok(()),
-                    TuiEffect::CopyLog(selection) => match selection.text(buffer) {
-                        Ok(text) => match copy_to_clipboard(&text) {
-                            Ok(message) => {
-                                app.set_status(message);
-                                None
-                            }
-                            Err(error) => Some(format!("Clipboard copy failed: {error}")),
-                        },
-                        Err(message) => {
-                            app.set_status(message);
-                            None
-                        }
-                    },
-                    TuiEffect::Command(command)
-                        if command.requires_target() && visible_target.is_none() =>
-                    {
-                        Some("No negotiated PaperPad connection".into())
-                    }
-                    TuiEffect::Command(command) => match command_tx.try_send(QueuedCommand {
-                        command,
-                        target: visible_target.clone(),
-                    }) {
-                        Ok(()) => {
-                            pending += 1;
-                            app.set_status(format!("{pending} pending"));
-                            None
-                        }
-                        Err(mpsc::TrySendError::Full(_)) => {
-                            Some("Command queue is full".to_owned())
-                        }
-                        Err(mpsc::TrySendError::Disconnected(_)) => {
-                            Some("Command worker is unavailable".to_owned())
-                        }
-                    },
-                    TuiEffect::Error(message) => Some(message),
-                    TuiEffect::Status(message) => {
-                        app.set_status(message);
-                        None
-                    }
-                };
-                if let Some(message) = error {
-                    operator_log::error!("{message}");
-                    app.set_status(message);
-                }
+            if let Some(effect) = read_input(app, &mut hits)?
+                && apply_effect(
+                    app,
+                    command_tx,
+                    buffer,
+                    &mut pending,
+                    display.target.as_ref(),
+                    effect,
+                )
+            {
+                return Ok(());
             }
         }
 
         let now = Instant::now();
         if now.duration_since(last_status_poll) >= Duration::from_millis(100) {
             last_status_poll = now;
-            if let Some(status) = live.try_status() {
-                live_status = status;
-            }
-            let display = status.snapshot();
-            app.set_display(
-                display
-                    .as_ref()
-                    .map(|display| (display.target.viewport(), display.formats)),
-            );
-            let (connection, details) = if let Some(display) = &display {
-                let (width, height) = display.target.viewport();
-                let details = format!(
-                    "Peer: {} | Viewport: {width}x{height} | {live_status}",
-                    display.peer
-                );
-                let connection = if display.encodings.is_some() {
-                    "Connected · PPFB v3"
-                } else {
-                    "Connected · PPFB v2"
-                };
-                (connection, details)
-            } else {
-                ("Disconnected", live_status.clone())
-            };
-            visible_target = display.map(|display| display.target);
-            if last_header != (connection, details.clone()) {
-                app.set_header(header, connection);
-                app.set_subtitle(&details);
-                last_header = (connection, details);
-                dirty = true;
-            }
+            dirty |= display.poll(app, status, live, header);
         }
 
         if now.duration_since(last_render) >= Duration::from_millis(50) {
@@ -342,6 +171,200 @@ fn run_tui_event_loop(
     }
 }
 
+fn drain_outcomes(
+    app: &mut TuiApp,
+    outcome_rx: &mpsc::Receiver<Result<String, String>>,
+    pending: &mut usize,
+) -> bool {
+    let mut dirty = false;
+    for outcome in outcome_rx.try_iter().take(COMMAND_QUEUE_CAPACITY + 1) {
+        dirty = true;
+        *pending = pending.saturating_sub(1);
+        if *pending == 0 {
+            app.set_status(outcome.unwrap_or_else(|error| error));
+        } else {
+            app.set_status(format!("{pending} commands pending"));
+        }
+    }
+    dirty
+}
+
+fn read_input(app: &mut TuiApp, hits: &mut view::HitAreas) -> Result<Option<TuiEffect>, io::Error> {
+    let effect = match event::read()? {
+        Event::Key(key) => {
+            if key.kind != event::KeyEventKind::Release && keys::is_ctrl_c(key) {
+                return Ok(Some(TuiEffect::Quit));
+            }
+            keys::translate_key(key, app.is_editing()).and_then(|key| app.handle_key(key))
+        }
+        Event::Mouse(mouse) => handle_mouse(app, hits, mouse),
+        Event::Resize(_, _) => {
+            *hits = view::HitAreas::default();
+            None
+        }
+        _ => None,
+    };
+    Ok(effect)
+}
+
+fn handle_mouse(
+    app: &mut TuiApp,
+    hits: &view::HitAreas,
+    mouse: event::MouseEvent,
+) -> Option<TuiEffect> {
+    match mouse.kind {
+        MouseEventKind::Down(MouseButton::Left) if hits.log_contains(mouse.column, mouse.row) => {
+            if let Some(point) = hits.log_point(mouse.column, mouse.row) {
+                app.begin_log_selection(point, hits.log_start());
+            }
+            None
+        }
+        MouseEventKind::Down(MouseButton::Left) => hits
+            .button_at(mouse.column, mouse.row)
+            .and_then(|(group, button)| app.click_button(group, button)),
+        MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
+            if let Some(point) = hits.log_point(mouse.column, mouse.row) {
+                app.extend_log_selection(point);
+            }
+            if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
+                app.finish_log_selection();
+            }
+            None
+        }
+        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+            if hits.log_contains(mouse.column, mouse.row) =>
+        {
+            app.scroll_log_by(if mouse.kind == MouseEventKind::ScrollUp {
+                -3
+            } else {
+                3
+            });
+            None
+        }
+        _ => None,
+    }
+}
+
+fn apply_effect(
+    app: &mut TuiApp,
+    command_tx: &mpsc::SyncSender<QueuedCommand>,
+    buffer: &operator_log::LogBuffer,
+    pending: &mut usize,
+    visible_target: Option<&FrameTarget>,
+    effect: TuiEffect,
+) -> bool {
+    let error = match effect {
+        TuiEffect::Quit => return true,
+        TuiEffect::CopyLog(selection) => match selection.text(buffer) {
+            Ok(text) => match copy_to_clipboard(&text) {
+                Ok(message) => {
+                    app.set_status(message);
+                    None
+                }
+                Err(error) => Some(format!("Clipboard copy failed: {error}")),
+            },
+            Err(message) => {
+                app.set_status(message);
+                None
+            }
+        },
+        TuiEffect::Command(command) => {
+            queue_command(app, command_tx, pending, visible_target, command)
+        }
+        TuiEffect::Error(message) => Some(message),
+        TuiEffect::Status(message) => {
+            app.set_status(message);
+            None
+        }
+    };
+    if let Some(message) = error {
+        operator_log::error!("{message}");
+        app.set_status(message);
+    }
+    false
+}
+
+fn queue_command(
+    app: &mut TuiApp,
+    command_tx: &mpsc::SyncSender<QueuedCommand>,
+    pending: &mut usize,
+    visible_target: Option<&FrameTarget>,
+    command: OperatorCommand,
+) -> Option<String> {
+    if command.requires_target() && visible_target.is_none() {
+        return Some("No negotiated PaperPad connection".into());
+    }
+    match command_tx.try_send(QueuedCommand {
+        command,
+        target: visible_target.cloned(),
+    }) {
+        Ok(()) => {
+            *pending += 1;
+            app.set_status(format!("{pending} pending"));
+            None
+        }
+        Err(mpsc::TrySendError::Full(_)) => Some("Command queue is full".to_owned()),
+        Err(mpsc::TrySendError::Disconnected(_)) => {
+            Some("Command worker is unavailable".to_owned())
+        }
+    }
+}
+
+#[derive(Default)]
+struct ConsoleDisplay {
+    target: Option<FrameTarget>,
+    live_status: String,
+    last_header: (&'static str, String),
+}
+
+impl ConsoleDisplay {
+    fn poll(
+        &mut self,
+        app: &mut TuiApp,
+        status: &SharedStatus,
+        live: &LiveNowPlaying,
+        header: &str,
+    ) -> bool {
+        let Self {
+            target: visible_target,
+            live_status,
+            last_header,
+        } = self;
+        if let Some(status) = live.try_status() {
+            *live_status = status;
+        }
+        let display = status.snapshot();
+        app.set_display(
+            display
+                .as_ref()
+                .map(|display| (display.target.viewport(), display.formats)),
+        );
+        let (connection, details) = if let Some(display) = &display {
+            let (width, height) = display.target.viewport();
+            let details = format!(
+                "Peer: {} | Viewport: {width}x{height} | {live_status}",
+                display.peer
+            );
+            let connection = if display.encodings.is_some() {
+                "Connected · PPFB v3"
+            } else {
+                "Connected · PPFB v2"
+            };
+            (connection, details)
+        } else {
+            ("Disconnected", live_status.clone())
+        };
+        *visible_target = display.map(|display| display.target);
+        if *last_header != (connection, details.clone()) {
+            app.set_header(header, connection);
+            app.set_subtitle(&details);
+            *last_header = (connection, details);
+            return true;
+        }
+        false
+    }
+}
+
 /// Start the console and its workers, and shut them down when the console exits.
 pub(crate) fn run(opts: Options) -> io::Result<()> {
     let status = SharedStatus::default();
@@ -349,33 +372,7 @@ pub(crate) fn run(opts: Options) -> io::Result<()> {
     let _signals = StopSignals::register(&status.stop_flag())?;
     latency::init(&opts.latency_log_path);
 
-    let listener = TcpListener::bind(("0.0.0.0", opts.port))?;
-    listener.set_nonblocking(true)?;
-    let tcp_port = listener.local_addr()?.port();
-    let discovery_socket = discovery::bind_discovery_socket()?;
-    discovery_socket.set_read_timeout(Some(Duration::from_millis(100)))?;
-    let discovery_status = status.clone();
-    let discovery_worker = std::thread::Builder::new()
-        .name("paperspoon-discovery".to_string())
-        .spawn(move || {
-            if let Err(error) =
-                discovery::run_discovery_listener(discovery_socket, tcp_port, || {
-                    discovery_status.stopping()
-                })
-            {
-                operator_log::error!("discovery listener error: {error}");
-            }
-        })?;
-
-    operator_log::info!(
-        "listening on 0.0.0.0:{}, logging to {}",
-        tcp_port,
-        opts.log_path
-    );
-    operator_log::info!(
-        "discovery listening address=0.0.0.0:{}",
-        paper_protocol::DISCOVERY_PORT
-    );
+    let (listener, tcp_port, discovery_worker) = bind_servers(&opts, &status)?;
 
     let current = CurrentConnection::default();
     let frame_sender = FrameSender::new(current.clone());
@@ -387,7 +384,7 @@ pub(crate) fn run(opts: Options) -> io::Result<()> {
     ));
 
     let (application_viewport_tx, application_viewport_rx) = mpsc::channel();
-    let mut operator = Operator {
+    let operator = Operator {
         frame_sender: frame_sender.clone(),
         live: Arc::clone(&live),
         video: Video::new(opts.video.clone()),
@@ -395,26 +392,11 @@ pub(crate) fn run(opts: Options) -> io::Result<()> {
         application_viewport_tx,
         log_path: opts.log_path.clone(),
     };
-    let (command_tx, command_rx) = mpsc::sync_channel::<QueuedCommand>(COMMAND_QUEUE_CAPACITY);
-    let (outcome_tx, outcome_rx) = mpsc::channel();
-    let command_status = status.clone();
-    let command_worker = std::thread::Builder::new()
-        .name("paperspoon-commands".to_string())
-        .spawn(move || {
-            while !command_status.stopping() {
-                operator.poll_video();
-                let QueuedCommand { command, target } =
-                    match command_rx.recv_timeout(Duration::from_millis(50)) {
-                        Ok(command) if !command_status.stopping() => command,
-                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                        Ok(_) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                    };
-                let outcome = operator.dispatch(command, target.as_ref());
-                if outcome_tx.send(outcome).is_err() {
-                    break;
-                }
-            }
-        })?;
+    let CommandWorker {
+        command_tx,
+        outcome_rx,
+        command_worker,
+    } = start_commands(&status, operator)?;
 
     let status_for_thread = status.clone();
     let listener_live = Arc::clone(&live);
@@ -457,12 +439,85 @@ pub(crate) fn run(opts: Options) -> io::Result<()> {
     status.stop();
     drop(command_tx);
     live.shutdown();
-    for worker in [session_worker, command_worker, discovery_worker] {
+    let shutdown = join_workers([session_worker, command_worker, discovery_worker]);
+    result.and(shutdown)
+}
+
+fn join_workers(workers: [std::thread::JoinHandle<()>; 3]) -> io::Result<()> {
+    let mut result = Ok(());
+    for worker in workers {
         if worker.join().is_err() {
-            return result.and(Err(io::Error::other("PaperSpoon worker panicked")));
+            result = Err(io::Error::other("PaperSpoon worker panicked"));
         }
     }
     result
+}
+
+fn bind_servers(
+    opts: &Options,
+    status: &SharedStatus,
+) -> Result<(TcpListener, u16, std::thread::JoinHandle<()>), io::Error> {
+    let listener = TcpListener::bind(("0.0.0.0", opts.port))?;
+    listener.set_nonblocking(true)?;
+    let tcp_port = listener.local_addr()?.port();
+    let discovery_socket = discovery::bind_discovery_socket()?;
+    discovery_socket.set_read_timeout(Some(Duration::from_millis(100)))?;
+    let discovery_status = status.clone();
+    let discovery_worker = std::thread::Builder::new()
+        .name("paperspoon-discovery".to_string())
+        .spawn(move || {
+            if let Err(error) =
+                discovery::run_discovery_listener(discovery_socket, tcp_port, || {
+                    discovery_status.stopping()
+                })
+            {
+                operator_log::error!("discovery listener error: {error}");
+            }
+        })?;
+    operator_log::info!(
+        "listening on 0.0.0.0:{}, logging to {}",
+        tcp_port,
+        opts.log_path
+    );
+    operator_log::info!(
+        "discovery listening address=0.0.0.0:{}",
+        paper_protocol::DISCOVERY_PORT
+    );
+    Ok((listener, tcp_port, discovery_worker))
+}
+
+struct CommandWorker {
+    command_tx: mpsc::SyncSender<QueuedCommand>,
+    outcome_rx: mpsc::Receiver<Result<String, String>>,
+    command_worker: std::thread::JoinHandle<()>,
+}
+
+fn start_commands(status: &SharedStatus, mut operator: Operator) -> io::Result<CommandWorker> {
+    let (command_tx, command_rx) = mpsc::sync_channel::<QueuedCommand>(COMMAND_QUEUE_CAPACITY);
+    let (outcome_tx, outcome_rx) = mpsc::channel();
+    let command_status = status.clone();
+    let command_worker = std::thread::Builder::new()
+        .name("paperspoon-commands".to_string())
+        .spawn(move || {
+            while !command_status.stopping() {
+                operator.poll_video();
+                let QueuedCommand { command, target } =
+                    match command_rx.recv_timeout(Duration::from_millis(50)) {
+                        Ok(command) if !command_status.stopping() => command,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Ok(_) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
+                let outcome = operator.dispatch(command, target.as_ref());
+                if outcome_tx.send(outcome).is_err() {
+                    break;
+                }
+            }
+        })?;
+    Ok(CommandWorker {
+        command_tx,
+        outcome_rx,
+        command_worker,
+    })
 }
 
 #[cfg(unix)]

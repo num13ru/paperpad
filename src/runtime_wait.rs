@@ -157,12 +157,7 @@ impl RuntimeWait {
             }
 
             let input = InputReadiness::from_revents(descriptors[0].revents);
-            let notification_revents = descriptors[1].revents;
-            check_notification_errors(notification_revents)?;
-            let notified = notification_revents & libc::POLLIN != 0;
-            if notified {
-                consume_notification(self.notification_fd.as_raw_fd())?;
-            }
+            let notified = self.take_notification(descriptors[1].revents)?;
 
             let deadline_elapsed = deadline.is_some_and(|deadline| Instant::now() >= deadline);
             if input.any() || notified || deadline_elapsed {
@@ -174,6 +169,14 @@ impl RuntimeWait {
                 });
             }
         }
+    }
+    fn take_notification(&self, revents: libc::c_short) -> io::Result<bool> {
+        check_notification_errors(revents)?;
+        let notified = revents & libc::POLLIN != 0;
+        if notified {
+            consume_notification(self.notification_fd.as_raw_fd())?;
+        }
+        Ok(notified)
     }
 }
 

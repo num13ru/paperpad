@@ -311,68 +311,77 @@ impl MxcfbDisplayBackend {
                 frame.pixel_format(),
                 frame.receive_decode_us()
             );
-        } else {
-            let info = &self.opened.info;
-            let prepared = match prepare_remote(frame, info.screen, info.spec, info.mapping_len) {
-                Ok(prepared) => prepared,
-                Err(error) => {
-                    eprintln!(
-                        "mxcfb frame preparation failed id={}: {error:#}",
-                        frame.frame_id()
-                    );
-                    return;
-                }
-            };
-            self.screen_modified = true;
-            for update in updates {
-                let started = Instant::now();
-                let result = self
-                    .wait_on_waveform_change(update.waveform)
-                    .and_then(|()| {
-                        present_prepared_remote(
-                            &mut self.opened,
-                            &mut self.markers,
-                            &prepared,
-                            update.region,
-                            update.waveform,
-                            self.submit_update,
-                        )
-                    });
-                let submitted = match result {
-                    Ok(submitted) => submitted,
-                    Err(error) => {
-                        // A partial presentation or a rejected request leaves the panel
-                        // unsuitable for a diff against the last accepted frame.
-                        self.remote_pixels_known = false;
-                        eprintln!(
-                            "mxcfb frame failed id={} format={:?}: {error:#}",
-                            frame.frame_id(),
-                            frame.pixel_format()
-                        );
-                        return;
-                    }
-                };
-                self.last_remote_update = Some((update.waveform, submitted.marker));
-                eprintln!(
-                    "mxcfb frame submitted id={} format={:?} stride={} bytes={} marker={} \
-                     region=({},{} {}x{}) waveform={} receive_decode_us={} present_us={}",
-                    frame.frame_id(),
-                    frame.pixel_format(),
-                    frame.stride(),
-                    frame.pixels().len(),
-                    submitted.marker,
-                    submitted.region.x,
-                    submitted.region.y,
-                    submitted.region.width,
-                    submitted.region.height,
-                    update.waveform.name(),
-                    frame.receive_decode_us(),
-                    started.elapsed().as_micros()
-                );
-            }
+        } else if !self.present_changes(frame, updates) {
+            return;
         }
         self.remote_frame_cache.replace(frame, cached_pixels);
         self.remote_pixels_known = true;
+    }
+
+    fn present_changes(
+        &mut self,
+        frame: RemoteFrame<'_>,
+        updates: Vec<super::waveform_policy::RemoteUpdate>,
+    ) -> bool {
+        let info = &self.opened.info;
+        let prepared = match prepare_remote(frame, info.screen, info.spec, info.mapping_len) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                eprintln!(
+                    "mxcfb frame preparation failed id={}: {error:#}",
+                    frame.frame_id()
+                );
+                return false;
+            }
+        };
+        self.screen_modified = true;
+        for update in updates {
+            let started = Instant::now();
+            let result = self
+                .wait_on_waveform_change(update.waveform)
+                .and_then(|()| {
+                    present_prepared_remote(
+                        &mut self.opened,
+                        &mut self.markers,
+                        &prepared,
+                        update.region,
+                        update.waveform,
+                        self.submit_update,
+                    )
+                });
+            let submitted = match result {
+                Ok(submitted) => submitted,
+                Err(error) => {
+                    // A partial presentation or a rejected request leaves the panel
+                    // unsuitable for a diff against the last accepted frame.
+                    self.remote_pixels_known = false;
+                    eprintln!(
+                        "mxcfb frame failed id={} format={:?}: {error:#}",
+                        frame.frame_id(),
+                        frame.pixel_format()
+                    );
+                    return false;
+                }
+            };
+            self.last_remote_update = Some((update.waveform, submitted.marker));
+            eprintln!(
+                "mxcfb frame submitted id={} format={:?} stride={} bytes={} marker={} \
+                     region=({},{} {}x{}) waveform={} receive_decode_us={} present_us={}",
+                frame.frame_id(),
+                frame.pixel_format(),
+                frame.stride(),
+                frame.pixels().len(),
+                submitted.marker,
+                submitted.region.x,
+                submitted.region.y,
+                submitted.region.width,
+                submitted.region.height,
+                update.waveform.name(),
+                frame.receive_decode_us(),
+                started.elapsed().as_micros()
+            );
+        }
+        true
     }
 
     pub(crate) fn draw_system_ui(&mut self, connected: bool) -> Result<()> {

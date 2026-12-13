@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 use crate::compression::{ZstdDecoder, ZstdEncoder};
 use crate::{
     Frame, PixelFormat, V2_HEADER_LEN, V2_MAGIC, V2_MAX_PAYLOAD_LEN, V2FrameRef, V2PixelFormats,
-    gray8_payload_len, mono1_payload_len,
 };
+mod layout;
+use layout::{checked_layout, decode_encoding};
 
 pub const VERSION: u8 = 3;
 pub const HEADER_LEN: usize = V2_HEADER_LEN;
@@ -341,16 +342,7 @@ impl FramePrefix {
         if !viewport.formats.supports(format) {
             return Err(invalid("frame pixel format was not advertised"));
         }
-        let encoding = match prefix[13] {
-            0 => Encoding::Raw,
-            1 => Encoding::Zstd,
-            value => return Err(invalid(format!("unknown frame encoding {value}"))),
-        };
-        if prefix[14..] != [0, 0] || !encodings.supports(encoding) {
-            return Err(invalid(
-                "invalid frame reserved field or unnegotiated encoding",
-            ));
-        }
+        let encoding = decode_encoding(prefix, encodings)?;
         let decoded_len = checked_layout(width, height, format)?;
         let valid = match encoding {
             Encoding::Raw => payload_len == RAW_PREFIX_LEN + decoded_len,
@@ -499,16 +491,7 @@ impl FrameDecoder {
                     header.payload_len - ZSTD_PREFIX_LEN,
                     &mut self.encoded,
                 )?;
-                if self.decoder.is_none() {
-                    self.decoder = Some(ZstdDecoder::new()?);
-                }
-                let started = Instant::now();
-                self.decoder.as_mut().expect("initialized decoder").decode(
-                    &self.encoded,
-                    prefix.decoded_len,
-                    &mut pixels,
-                )?;
-                decode_elapsed = started.elapsed();
+                decode_elapsed = self.decode_compressed(prefix.decoded_len, &mut pixels)?;
             }
         }
         let validation_started = Instant::now();
@@ -522,6 +505,23 @@ impl FrameDecoder {
             frame,
         })
     }
+
+    fn decode_compressed(
+        &mut self,
+        decoded_len: usize,
+        pixels: &mut Vec<u8>,
+    ) -> io::Result<Duration> {
+        if self.decoder.is_none() {
+            self.decoder = Some(ZstdDecoder::new()?);
+        }
+        let started = Instant::now();
+        self.decoder.as_mut().expect("initialized decoder").decode(
+            &self.encoded,
+            decoded_len,
+            pixels,
+        )?;
+        Ok(started.elapsed())
+    }
 }
 
 fn read_bytes(reader: &mut impl Read, len: usize, bytes: &mut Vec<u8>) -> io::Result<()> {
@@ -529,15 +529,6 @@ fn read_bytes(reader: &mut impl Read, len: usize, bytes: &mut Vec<u8>) -> io::Re
     bytes.try_reserve_exact(len).map_err(io::Error::other)?;
     bytes.resize(len, 0);
     reader.read_exact(bytes)
-}
-
-fn checked_layout(width: u16, height: u16, format: PixelFormat) -> io::Result<usize> {
-    let len = match format {
-        PixelFormat::Mono1 => mono1_payload_len(width, height),
-        PixelFormat::Gray8 => gray8_payload_len(width, height),
-    };
-    len.filter(|&len| (1..=MAX_PIXELS_LEN).contains(&len))
-        .ok_or_else(|| invalid("frame dimensions have zero or oversized pixel payload"))
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {

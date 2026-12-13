@@ -22,32 +22,11 @@ pub(super) fn render_loop(shared: &Shared, frames: &FrameSender, interval: Durat
     };
     let mut rendered_revision = None;
     let mut next_progress = None;
-    let mut last_sent: Option<(u64, Gray8Frame)> = None;
-    let mut coalesced = 0_u64;
-    let mut unchanged = 0_u64;
+    let mut output = LiveOutput::default();
     loop {
-        let mut state = shared.state.lock().expect("Now Playing state");
-        let target = loop {
-            if shared.cancel.load(Ordering::Relaxed) {
-                return;
-            }
-            if let Some(target) = &state.target {
-                if rendered_revision != Some(state.revision) {
-                    break target.clone();
-                }
-                if let Some(deadline) = next_progress {
-                    let now = Instant::now();
-                    if now >= deadline {
-                        break target.clone();
-                    }
-                    (state, _) = shared
-                        .changed
-                        .wait_timeout(state, deadline - now)
-                        .expect("Now Playing state");
-                    continue;
-                }
-            }
-            state = shared.changed.wait(state).expect("Now Playing state");
+        let (state, target) = match wait_for_render(shared, rendered_revision, next_progress) {
+            Some(value) => value,
+            None => return,
         };
         let revision = state.revision;
         let target_revision = state.target_revision;
@@ -81,25 +60,54 @@ pub(super) fn render_loop(shared: &Shared, frames: &FrameSender, interval: Durat
             return;
         }
         if shared.state.lock().expect("Now Playing state").revision != revision {
-            coalesced += 1;
+            output.coalesced += 1;
             continue;
         }
-        let previous = last_sent
+        output.present(
+            shared,
+            frames,
+            (target_revision, &target),
+            &playback,
+            frame,
+            render_time,
+        );
+    }
+}
+
+#[derive(Default)]
+struct LiveOutput {
+    last_sent: Option<(u64, Gray8Frame)>,
+    coalesced: u64,
+    unchanged: u64,
+}
+
+impl LiveOutput {
+    fn present(
+        &mut self,
+        shared: &Shared,
+        frames: &FrameSender,
+        (target_revision, target): (u64, &crate::session::server::FrameTarget),
+        playback: &Playback,
+        frame: Gray8Frame,
+        render_time: Duration,
+    ) {
+        let previous = self
+            .last_sent
             .as_ref()
             .filter(|(last_target, _)| *last_target == target_revision);
         if previous.is_some_and(|(_, previous)| previous == &frame) {
-            mark_visible(shared, target_revision, &playback);
-            unchanged += 1;
-            continue;
+            mark_visible(shared, target_revision, playback);
+            self.unchanged += 1;
+            return;
         }
         let (changed, dirty_area) = previous.map_or(
             (frame.pixels().len(), frame.pixels().len()),
             |(_, previous)| pixel_changes(previous, &frame),
         );
-        match frames.send_live_frame(&frame, &target, &shared.cancel) {
+        match frames.send_live_frame(&frame, target, &shared.cancel) {
             Ok(Some(sent)) => {
-                mark_visible(shared, target_revision, &playback);
-                last_sent = Some((target_revision, frame));
+                mark_visible(shared, target_revision, playback);
+                self.last_sent = Some((target_revision, frame));
                 shared.log(&format!(
                     "sent live nowplaying frame id={} width={} height={} bytes={} \
                      changed_pixels={} dirty_area={} coalesced={} unchanged={} \
@@ -110,19 +118,53 @@ pub(super) fn render_loop(shared: &Shared, frames: &FrameSender, interval: Durat
                     sent.encoded_len,
                     changed,
                     dirty_area,
-                    coalesced,
-                    unchanged,
+                    self.coalesced,
+                    self.unchanged,
                     render_time.as_micros(),
                     sent.encode_elapsed.as_micros(),
                     sent.socket_write_elapsed.as_micros(),
                 ));
-                coalesced = 0;
-                unchanged = 0;
+                self.coalesced = 0;
+                self.unchanged = 0;
             }
             Ok(None) => {}
             Err(error) => operator_log::error!("Now Playing frame: {error}"),
         }
     }
+}
+
+fn wait_for_render(
+    shared: &Shared,
+    rendered_revision: Option<u64>,
+    next_progress: Option<Instant>,
+) -> Option<(
+    std::sync::MutexGuard<'_, super::State>,
+    crate::session::server::FrameTarget,
+)> {
+    let mut state = shared.state.lock().expect("Now Playing state");
+    let target = loop {
+        if shared.cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        if let Some(target) = &state.target {
+            if rendered_revision != Some(state.revision) {
+                break target.clone();
+            }
+            if let Some(deadline) = next_progress {
+                let now = Instant::now();
+                if now >= deadline {
+                    break target.clone();
+                }
+                (state, _) = shared
+                    .changed
+                    .wait_timeout(state, deadline - now)
+                    .expect("Now Playing state");
+                continue;
+            }
+        }
+        state = shared.changed.wait(state).expect("Now Playing state");
+    };
+    Some((state, target))
 }
 
 fn pixel_changes(previous: &Gray8Frame, frame: &Gray8Frame) -> (usize, usize) {

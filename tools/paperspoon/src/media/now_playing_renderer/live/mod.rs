@@ -266,21 +266,19 @@ impl LiveNowPlayingRenderer {
             .expect("static Now Playing canvas")
             .1
             .clone();
-        let (width, height) = viewport;
         self.renderer.draw_line(
             &mut canvas,
-            header_layout.margin,
-            header_layout
-                .text_start()
-                .saturating_add(header_layout.metadata_height()),
-            header_layout.inner_width,
             playback.label(),
-            TextRole::NowPlayingState,
-            HorizontalAlignment::Left,
-            BLACK,
-            0,
-            width,
-            height,
+            super::Line {
+                x: header_layout.margin,
+                y: header_layout
+                    .text_start()
+                    .saturating_add(header_layout.metadata_height()),
+                width: header_layout.inner_width,
+                role: TextRole::NowPlayingState,
+                alignment: HorizontalAlignment::Left,
+                luminance: BLACK,
+            },
         )?;
         if let Some(controls) = layout.controls {
             self.draw_live_controls(&mut canvas, controls, playback, pressed, now)?;
@@ -296,7 +294,6 @@ impl LiveNowPlayingRenderer {
         pressed: Option<LiveControl>,
         now: Instant,
     ) -> Result<(), String> {
-        let (width, height) = canvas.dimensions();
         let ControlRect {
             x,
             y,
@@ -331,19 +328,27 @@ impl LiveNowPlayingRenderer {
         ] {
             self.renderer.draw_line(
                 canvas,
-                start,
-                controls.time_y,
-                bar_width / 2,
                 &label,
-                controls.text_role,
-                alignment,
-                BLACK,
-                0,
-                width,
-                height,
+                super::Line {
+                    x: start,
+                    y: controls.time_y,
+                    width: bar_width / 2,
+                    role: controls.text_role,
+                    alignment,
+                    luminance: BLACK,
+                },
             )?;
         }
-        let track = playback.track();
+        self.draw_buttons(canvas, controls, playback, pressed)
+    }
+
+    fn draw_buttons(
+        &mut self,
+        canvas: &mut GrayCanvas,
+        controls: LiveControls,
+        playback: &Playback,
+        pressed: Option<LiveControl>,
+    ) -> Result<(), String> {
         for (control, rect) in controls.buttons() {
             let armed = pressed == Some(control);
             canvas.outline_rect(rect.x, rect.y, rect.width, rect.height, BLACK);
@@ -359,39 +364,46 @@ impl LiveNowPlayingRenderer {
             if armed {
                 canvas.fill_rect(rect.x, rect.y, rect.width, rect.height, BLACK);
             }
-            let label = match control {
-                LiveControl::Previous => "PREV",
-                LiveControl::PlayPause if matches!(playback, Playback::Playing(_)) => "PAUSE",
-                LiveControl::PlayPause => "PLAY",
-                LiveControl::Next => "NEXT",
-                LiveControl::Shuffle => match track.and_then(|track| track.shuffle) {
-                    Some(true) => "SHUFFLE ON",
-                    Some(false) => "SHUFFLE OFF",
-                    None => "SHUFFLE --",
-                },
-                LiveControl::Repeat => match track.and_then(|track| track.repeat) {
-                    Some(RepeatMode::Off) => "REPEAT OFF",
-                    Some(RepeatMode::All) => "REPEAT ALL",
-                    Some(RepeatMode::One) => "REPEAT ONE",
-                    None => "REPEAT --",
-                },
-                LiveControl::Cover | LiveControl::Seek => unreachable!("not a button"),
-            };
             self.renderer.draw_line(
                 canvas,
-                rect.x + 1,
-                rect.y + (rect.height - controls.text_role.style().line_height) / 2,
-                rect.width - 2,
-                label,
-                controls.text_role,
-                HorizontalAlignment::Center,
-                if armed { u8::MAX } else { BLACK },
-                0,
-                width,
-                height,
+                button_label(control, playback),
+                super::Line {
+                    x: rect.x + 1,
+                    y: rect.y + (rect.height - controls.text_role.style().line_height) / 2,
+                    width: rect.width - 2,
+                    role: controls.text_role,
+                    alignment: HorizontalAlignment::Center,
+                    luminance: if armed { u8::MAX } else { BLACK },
+                },
             )?;
         }
         Ok(())
+    }
+}
+
+fn button_label(control: LiveControl, playback: &Playback) -> &'static str {
+    let track = playback.track();
+    match control {
+        LiveControl::Previous => "PREV",
+        LiveControl::PlayPause if matches!(playback, Playback::Playing(_)) => "PAUSE",
+        LiveControl::PlayPause => "PLAY",
+        LiveControl::Next => "NEXT",
+        LiveControl::Shuffle => match track.and_then(|track| track.shuffle) {
+            Some(true) => "SHUFFLE ON",
+            Some(false) => "SHUFFLE OFF",
+            None => "SHUFFLE --",
+        },
+        LiveControl::Repeat => repeat_label(track.and_then(|track| track.repeat)),
+        LiveControl::Cover | LiveControl::Seek => unreachable!("not a button"),
+    }
+}
+
+fn repeat_label(mode: Option<RepeatMode>) -> &'static str {
+    match mode {
+        Some(RepeatMode::Off) => "REPEAT OFF",
+        Some(RepeatMode::All) => "REPEAT ALL",
+        Some(RepeatMode::One) => "REPEAT ONE",
+        None => "REPEAT --",
     }
 }
 

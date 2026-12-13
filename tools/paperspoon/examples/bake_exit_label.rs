@@ -51,6 +51,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         fs::create_dir_all(parent)?;
     }
 
+    let coverage = render_label()?;
+    write_label(output, &coverage)
+}
+
+fn render_label() -> Result<Vec<u8>, Box<dyn Error>> {
     let mut database = fontdb::Database::new();
     let ids = database.load_font_source(fontdb::Source::Binary(Arc::new(FONT_BYTES.to_vec())));
     if ids.is_empty()
@@ -93,36 +98,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             &mut cache,
             Color::rgb(0, 0, 0),
             |x, y, width, height, color| {
-                for offset_y in 0..height {
-                    let Some(target_y) = y.checked_add_unsigned(offset_y) else {
-                        continue;
-                    };
-                    let Ok(target_y) = usize::try_from(target_y) else {
-                        continue;
-                    };
-                    if target_y >= CANVAS_HEIGHT {
-                        continue;
-                    }
-                    for offset_x in 0..width {
-                        let Some(target_x) = x.checked_add_unsigned(offset_x) else {
-                            continue;
-                        };
-                        let Ok(target_x) = usize::try_from(target_x) else {
-                            continue;
-                        };
-                        if target_x >= CANVAS_WIDTH {
-                            continue;
-                        }
-                        let index = target_y * CANVAS_WIDTH + target_x;
-                        coverage[index] = coverage[index].max(color.a());
-                    }
-                }
+                paint_glyph(&mut coverage, x, y, width, height, color);
             },
         );
     }
 
-    let (left, top, right, bottom) = threshold_bounds(&coverage)
-        .ok_or("thresholded Exit label produced no foreground pixels")?;
+    Ok(coverage)
+}
+
+fn write_label(output: PathBuf, coverage: &[u8]) -> Result<(), Box<dyn Error>> {
+    let (left, top, right, bottom) =
+        threshold_bounds(coverage).ok_or("thresholded Exit label produced no foreground pixels")?;
     let width = right - left;
     let height = bottom - top;
     let stride = width.div_ceil(8);
@@ -135,6 +121,62 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
+    let source = bitmap_source(width, height, stride, &bits)?;
+    fs::write(&output, source)?;
+    let rustfmt = Command::new("rustfmt")
+        .arg("--edition")
+        .arg("2024")
+        .arg(&output)
+        .status()?;
+    if !rustfmt.success() {
+        return Err("rustfmt failed to format the baked Rust asset".into());
+    }
+
+    let preview = output.with_extension("pbm");
+    let mut pbm = format!("P4\n{width} {height}\n").into_bytes();
+    pbm.extend_from_slice(&bits);
+    fs::write(&preview, pbm)?;
+    eprintln!(
+        "baked {LABEL:?} as {width}x{height}, stride {stride}, {} bytes -> {}",
+        bits.len(),
+        output.display()
+    );
+    Ok(())
+}
+
+fn paint_glyph(coverage: &mut [u8], x: i32, y: i32, width: u32, height: u32, color: Color) {
+    for offset_y in 0..height {
+        let Some(target_y) = y.checked_add_unsigned(offset_y) else {
+            continue;
+        };
+        let Ok(target_y) = usize::try_from(target_y) else {
+            continue;
+        };
+        if target_y >= CANVAS_HEIGHT {
+            continue;
+        }
+        for offset_x in 0..width {
+            let Some(target_x) = x.checked_add_unsigned(offset_x) else {
+                continue;
+            };
+            let Ok(target_x) = usize::try_from(target_x) else {
+                continue;
+            };
+            if target_x >= CANVAS_WIDTH {
+                continue;
+            }
+            let index = target_y * CANVAS_WIDTH + target_x;
+            coverage[index] = coverage[index].max(color.a());
+        }
+    }
+}
+
+fn bitmap_source(
+    width: usize,
+    height: usize,
+    stride: usize,
+    bits: &[u8],
+) -> Result<String, Box<dyn Error>> {
     let mut source = String::new();
     writeln!(source, "//! Baked PaperPad-local Exit label.")?;
     writeln!(source, "//!")?;
@@ -163,6 +205,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         source,
         "pub(super) const EXIT_LABEL_STRIDE: usize = {stride};"
     )?;
+    write_bits(&mut source, bits, stride)?;
+    Ok(source)
+}
+
+fn write_bits(source: &mut String, bits: &[u8], stride: usize) -> std::fmt::Result {
     writeln!(
         source,
         "pub(super) const EXIT_LABEL_BITS: [u8; {}] = [",
@@ -175,27 +222,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         writeln!(source)?;
     }
-    writeln!(source, "];")?;
-    fs::write(&output, source)?;
-    let rustfmt = Command::new("rustfmt")
-        .arg("--edition")
-        .arg("2024")
-        .arg(&output)
-        .status()?;
-    if !rustfmt.success() {
-        return Err("rustfmt failed to format the baked Rust asset".into());
-    }
-
-    let preview = output.with_extension("pbm");
-    let mut pbm = format!("P4\n{width} {height}\n").into_bytes();
-    pbm.extend_from_slice(&bits);
-    fs::write(&preview, pbm)?;
-    eprintln!(
-        "baked {LABEL:?} as {width}x{height}, stride {stride}, {} bytes -> {}",
-        bits.len(),
-        output.display()
-    );
-    Ok(())
+    writeln!(source, "];")
 }
 
 fn threshold_bounds(coverage: &[u8]) -> Option<(usize, usize, usize, usize)> {

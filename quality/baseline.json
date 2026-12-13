@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1",
-  "createdAt": "2026-11-29T02:00:31Z",
-  "rustqutyVersion": "0.4.3",
+  "createdAt": "2026-12-13T00:05:28Z",
+  "rustqutyVersion": "0.6.1",
   "thresholds": {
     "fmt": {
       "mustPass": true
@@ -30,14 +30,14 @@
       "minScore": 0.0
     },
     "duplicates": {
-      "maxDuplicateLines": 183
+      "maxDuplicateLines": 0
     },
     "loc": {
       "maxLineLength": 120
     },
     "size": {
-      "maxLinesPerFile": 2182,
-      "maxCodeLinesPerFile": 1957,
+      "maxLinesPerFile": 599,
+      "maxCodeLinesPerFile": 497,
       "maxLinesPerFunction": 404,
       "maxParametersPerFunction": 12
     },

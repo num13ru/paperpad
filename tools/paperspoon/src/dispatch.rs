@@ -146,15 +146,30 @@ impl Operator {
         if let OperatorCommand::Video(command) = command {
             return self.video_command(command, expected);
         }
-        let Self {
-            frame_sender,
-            live,
-            application_ui,
-            application_viewport_tx,
-            log_path,
-            video,
-        } = self;
-        let format = match &command {
+        self.prepare_command(&command, expected)?;
+        let starting_live = matches!(command, OperatorCommand::LiveNowPlaying(LiveCommand::Start));
+        let stopped_video =
+            if starting_live || !matches!(command, OperatorCommand::LiveNowPlaying(_)) {
+                self.video.stop()
+            } else {
+                None
+            };
+        let outcome = self.send_command(command, expected);
+        if (outcome.is_err()
+            || (starting_live && self.frame_sender.frame_target(PixelFormat::Gray8).is_err()))
+            && let Some(target) = stopped_video
+        {
+            self.restore_after_video(&target)?;
+        }
+        outcome
+    }
+
+    fn prepare_command(
+        &self,
+        command: &OperatorCommand,
+        expected: Option<&FrameTarget>,
+    ) -> Result<(), String> {
+        let format = match command {
             OperatorCommand::Frame(frame) => Some(frame.pixel_format()),
             OperatorCommand::Jpeg(_) | OperatorCommand::NowPlaying => Some(PixelFormat::Gray8),
             OperatorCommand::ApplicationFrame { .. } => Some(PixelFormat::Mono1),
@@ -163,7 +178,8 @@ impl Operator {
         };
         if let Some(format) = format {
             let expected = expected.ok_or("No negotiated PaperPad connection")?;
-            if !frame_sender
+            if !self
+                .frame_sender
                 .frame_target(format)
                 .is_ok_and(|target| expected.is_same(&target))
             {
@@ -171,183 +187,217 @@ impl Operator {
                     "PaperPad connection or viewport changed before the command could run".into(),
                 );
             }
-            live.stop();
+            self.live.stop();
         }
-        let starting_live = matches!(command, OperatorCommand::LiveNowPlaying(LiveCommand::Start));
-        let stopped_video = if format.is_some() || starting_live {
-            video.stop()
-        } else {
-            None
-        };
-        let outcome = match command {
+        Ok(())
+    }
+
+    fn send_command(
+        &self,
+        command: OperatorCommand,
+        expected: Option<&FrameTarget>,
+    ) -> Result<String, String> {
+        match command {
             OperatorCommand::Video(_) => unreachable!("video command handled above"),
-            OperatorCommand::LiveNowPlaying(command) => {
-                let command_error = |error| format!("Now Playing command: {error}");
-                match command {
-                    LiveCommand::Start => live
-                        .start()
-                        .map(|()| {
-                            if live.connection_changed() {
-                                let _ = application_viewport_tx.send(None);
-                            }
-                            let status = live.status();
-                            operator_log::info!("{status}");
-                            status
-                        })
-                        .map_err(command_error),
-                    LiveCommand::Stop => {
-                        let mut restore_error = None;
-                        if live.stop()
-                            && let Some(target) = expected
-                            && frame_sender
-                                .frame_target(PixelFormat::Mono1)
-                                .is_ok_and(|current| target.is_same(&current))
-                        {
-                            let viewport = target.viewport();
-                            match frame_sender.send_application_to(
-                                application_ui,
-                                viewport,
-                                expected,
-                            ) {
-                                Ok(ApplicationSend::Sent(_) | ApplicationSend::Unchanged) => {
-                                    let _ = application_viewport_tx.send(Some(viewport));
-                                }
-                                Ok(ApplicationSend::NoConnection) => {}
-                                Err(error) => {
-                                    restore_error = Some(format!(
-                                        "applying grid after Now Playing stop: {error}"
-                                    ));
-                                }
-                            }
-                        }
-                        let status = live.status();
-                        operator_log::info!("{status}");
-                        restore_error.map_or(Ok(status), Err)
-                    }
-                    LiveCommand::Status => {
-                        let status = live.status();
-                        operator_log::info!("{status}");
-                        Ok(status)
-                    }
-                    LiveCommand::Refresh => live
-                        .refresh()
-                        .map(|()| "Now Playing refresh queued".into())
-                        .map_err(command_error),
-                    LiveCommand::Fake(change) => live
-                        .fake(change)
-                        .map(|()| "Test provider change queued".into())
-                        .map_err(command_error),
-                }
-            }
-            OperatorCommand::Frame(frame) => match frame_sender.send_diagnostic_to(frame, expected)
-            {
-                Ok(Some(sent)) => {
-                    if application_viewport_tx.send(None).is_err() {
-                        operator_log::error!("application viewport tracker stopped");
-                    }
-                    let (width, height) = frame.dimensions();
-                    let record = format!(
-                        "sent diagnostic frame id={} pattern={} width={width} height={height} \
-                         bytes={} encode_us={} socket_write_us={} source=tui",
-                        sent.frame_id,
-                        frame.pattern_name(),
-                        sent.encoded_len,
-                        sent.encode_elapsed.as_micros(),
-                        sent.socket_write_elapsed.as_micros()
-                    );
-                    operator_log::info!("{record}");
-                    append_host_log_record(log_path, &record);
-                    Ok(format!("Sent diagnostic frame {}", sent.frame_id))
-                }
-                Ok(None) => Err("frame not sent: no PaperPad connected".into()),
-                Err(error) => Err(format!("frame command error: {error}")),
-            },
-            OperatorCommand::Jpeg(path) => match frame_sender.send_jpeg_to(&path, expected) {
-                Ok(Some(jpeg)) => {
-                    if application_viewport_tx.send(None).is_err() {
-                        operator_log::error!("application viewport tracker stopped");
-                    }
-                    let sent = jpeg.sent;
-                    let record = format!(
-                        "sent JPEG frame id={} path={} width={} height={} \
-                         bytes={} encode_us={} socket_write_us={} source=tui",
-                        sent.frame_id,
-                        path.display(),
-                        jpeg.viewport.0,
-                        jpeg.viewport.1,
-                        sent.encoded_len,
-                        sent.encode_elapsed.as_micros(),
-                        sent.socket_write_elapsed.as_micros()
-                    );
-                    operator_log::info!("{record}");
-                    append_host_log_record(log_path, &record);
-                    Ok(format!("Sent JPEG frame {}", sent.frame_id))
-                }
-                Ok(None) => Err("JPEG frame not sent: no PaperPad connected".into()),
-                Err(error) => Err(format!("JPEG frame command error: {error}")),
-            },
-            OperatorCommand::NowPlaying => match frame_sender.send_now_playing(expected) {
-                Ok(Some(now_playing)) => {
-                    if application_viewport_tx.send(None).is_err() {
-                        operator_log::error!("application viewport tracker stopped");
-                    }
-                    let sent = now_playing.sent;
-                    let record = format!(
-                        "sent Now Playing frame id={} width={} height={} \
-                         bytes={} encode_us={} socket_write_us={} source=tui",
-                        sent.frame_id,
-                        now_playing.viewport.0,
-                        now_playing.viewport.1,
-                        sent.encoded_len,
-                        sent.encode_elapsed.as_micros(),
-                        sent.socket_write_elapsed.as_micros()
-                    );
-                    operator_log::info!("{record}");
-                    append_host_log_record(log_path, &record);
-                    Ok(format!("Sent Now Playing frame {}", sent.frame_id))
-                }
-                Ok(None) => Err("Now Playing frame not sent: no PaperPad connected".into()),
-                Err(error) => Err(format!("Now Playing frame error: {error}")),
-            },
+            OperatorCommand::LiveNowPlaying(command) => self.dispatch_live(expected, command),
+            OperatorCommand::Frame(frame) => self.send_diagnostic(frame, expected),
+            OperatorCommand::Jpeg(path) => self.send_jpeg(&path, expected),
+            OperatorCommand::NowPlaying => self.send_now_playing(expected),
             OperatorCommand::ApplicationFrame { width, height } => {
-                match frame_sender.send_application_to(application_ui, (width, height), expected) {
-                    Ok(ApplicationSend::Sent(sent)) => {
-                        if application_viewport_tx.send(Some((width, height))).is_err() {
-                            operator_log::error!("application viewport tracker stopped");
-                        }
-                        let record = format!(
-                            "sent application frame id={} width={width} height={height} \
-                             bytes={} encode_us={} socket_write_us={} source=tui",
-                            sent.frame_id,
-                            sent.encoded_len,
-                            sent.encode_elapsed.as_micros(),
-                            sent.socket_write_elapsed.as_micros()
-                        );
-                        operator_log::info!("{record}");
-                        append_host_log_record(log_path, &record);
-                        Ok(format!("Sent application frame {}", sent.frame_id))
-                    }
-                    Ok(ApplicationSend::Unchanged) => {
-                        let record = format!(
-                            "application frame skipped unchanged width={width} height={height} source=tui"
-                        );
-                        operator_log::info!("{record}");
-                        append_host_log_record(log_path, &record);
-                        Ok("Application frame unchanged".into())
-                    }
-                    Ok(ApplicationSend::NoConnection) => {
-                        Err("application frame not sent: no PaperPad connected".into())
-                    }
-                    Err(error) => Err(format!("ui command error: {error}")),
-                }
+                self.send_application(expected, width, height)
             }
-        };
-        if (outcome.is_err()
-            || (starting_live && frame_sender.frame_target(PixelFormat::Gray8).is_err()))
-            && let Some(target) = stopped_video
-        {
-            self.restore_after_video(&target)?;
         }
-        outcome
+    }
+
+    fn log_frame(&self, record: &str) {
+        if self.application_viewport_tx.send(None).is_err() {
+            operator_log::error!("application viewport tracker stopped");
+        }
+        operator_log::info!("{record}");
+        append_host_log_record(&self.log_path, record);
+    }
+
+    fn send_diagnostic(
+        &self,
+        frame: paperspoon::operator::DiagnosticFrame,
+        expected: Option<&FrameTarget>,
+    ) -> Result<String, String> {
+        match self.frame_sender.send_diagnostic_to(frame, expected) {
+            Ok(Some(sent)) => {
+                let (width, height) = frame.dimensions();
+                let record = format!(
+                    "sent diagnostic frame id={} pattern={} width={width} height={height} \
+                         bytes={} encode_us={} socket_write_us={} source=tui",
+                    sent.frame_id,
+                    frame.pattern_name(),
+                    sent.encoded_len,
+                    sent.encode_elapsed.as_micros(),
+                    sent.socket_write_elapsed.as_micros()
+                );
+                self.log_frame(&record);
+                Ok(format!("Sent diagnostic frame {}", sent.frame_id))
+            }
+            Ok(None) => Err("frame not sent: no PaperPad connected".into()),
+            Err(error) => Err(format!("frame command error: {error}")),
+        }
+    }
+
+    fn send_jpeg(
+        &self,
+        path: &std::path::Path,
+        expected: Option<&FrameTarget>,
+    ) -> Result<String, String> {
+        match self.frame_sender.send_jpeg_to(path, expected) {
+            Ok(Some(jpeg)) => {
+                let sent = jpeg.sent;
+                let record = format!(
+                    "sent JPEG frame id={} path={} width={} height={} \
+                         bytes={} encode_us={} socket_write_us={} source=tui",
+                    sent.frame_id,
+                    path.display(),
+                    jpeg.viewport.0,
+                    jpeg.viewport.1,
+                    sent.encoded_len,
+                    sent.encode_elapsed.as_micros(),
+                    sent.socket_write_elapsed.as_micros()
+                );
+                self.log_frame(&record);
+                Ok(format!("Sent JPEG frame {}", sent.frame_id))
+            }
+            Ok(None) => Err("JPEG frame not sent: no PaperPad connected".into()),
+            Err(error) => Err(format!("JPEG frame command error: {error}")),
+        }
+    }
+
+    fn send_now_playing(&self, expected: Option<&FrameTarget>) -> Result<String, String> {
+        match self.frame_sender.send_now_playing(expected) {
+            Ok(Some(now_playing)) => {
+                let sent = now_playing.sent;
+                let record = format!(
+                    "sent Now Playing frame id={} width={} height={} \
+                         bytes={} encode_us={} socket_write_us={} source=tui",
+                    sent.frame_id,
+                    now_playing.viewport.0,
+                    now_playing.viewport.1,
+                    sent.encoded_len,
+                    sent.encode_elapsed.as_micros(),
+                    sent.socket_write_elapsed.as_micros()
+                );
+                self.log_frame(&record);
+                Ok(format!("Sent Now Playing frame {}", sent.frame_id))
+            }
+            Ok(None) => Err("Now Playing frame not sent: no PaperPad connected".into()),
+            Err(error) => Err(format!("Now Playing frame error: {error}")),
+        }
+    }
+
+    fn dispatch_live(
+        &self,
+        expected: Option<&FrameTarget>,
+        command: LiveCommand,
+    ) -> Result<String, String> {
+        let Self {
+            live,
+            frame_sender,
+            application_ui,
+            application_viewport_tx,
+            ..
+        } = self;
+        let command_error = |error| format!("Now Playing command: {error}");
+        match command {
+            LiveCommand::Start => live
+                .start()
+                .map(|()| {
+                    if live.connection_changed() {
+                        let _ = application_viewport_tx.send(None);
+                    }
+                    let status = live.status();
+                    operator_log::info!("{status}");
+                    status
+                })
+                .map_err(command_error),
+            LiveCommand::Stop => {
+                let mut restore_error = None;
+                if live.stop()
+                    && let Some(target) = expected
+                    && frame_sender
+                        .frame_target(PixelFormat::Mono1)
+                        .is_ok_and(|current| target.is_same(&current))
+                {
+                    let viewport = target.viewport();
+                    match frame_sender.send_application_to(application_ui, viewport, expected) {
+                        Ok(ApplicationSend::Sent(_) | ApplicationSend::Unchanged) => {
+                            let _ = application_viewport_tx.send(Some(viewport));
+                        }
+                        Ok(ApplicationSend::NoConnection) => {}
+                        Err(error) => {
+                            restore_error =
+                                Some(format!("applying grid after Now Playing stop: {error}"));
+                        }
+                    }
+                }
+                let status = live.status();
+                operator_log::info!("{status}");
+                restore_error.map_or(Ok(status), Err)
+            }
+            LiveCommand::Status => {
+                let status = live.status();
+                operator_log::info!("{status}");
+                Ok(status)
+            }
+            LiveCommand::Refresh => live
+                .refresh()
+                .map(|()| "Now Playing refresh queued".into())
+                .map_err(command_error),
+            LiveCommand::Fake(change) => live
+                .fake(change)
+                .map(|()| "Test provider change queued".into())
+                .map_err(command_error),
+        }
+    }
+
+    fn send_application(
+        &self,
+        expected: Option<&FrameTarget>,
+        width: u16,
+        height: u16,
+    ) -> Result<String, String> {
+        let Self {
+            frame_sender,
+            application_ui,
+            application_viewport_tx,
+            log_path,
+            ..
+        } = self;
+        match frame_sender.send_application_to(application_ui, (width, height), expected) {
+            Ok(ApplicationSend::Sent(sent)) => {
+                if application_viewport_tx.send(Some((width, height))).is_err() {
+                    operator_log::error!("application viewport tracker stopped");
+                }
+                let record = format!(
+                    "sent application frame id={} width={width} height={height} \
+                             bytes={} encode_us={} socket_write_us={} source=tui",
+                    sent.frame_id,
+                    sent.encoded_len,
+                    sent.encode_elapsed.as_micros(),
+                    sent.socket_write_elapsed.as_micros()
+                );
+                operator_log::info!("{record}");
+                append_host_log_record(log_path, &record);
+                Ok(format!("Sent application frame {}", sent.frame_id))
+            }
+            Ok(ApplicationSend::Unchanged) => {
+                let record = format!(
+                    "application frame skipped unchanged width={width} height={height} source=tui"
+                );
+                operator_log::info!("{record}");
+                append_host_log_record(log_path, &record);
+                Ok("Application frame unchanged".into())
+            }
+            Ok(ApplicationSend::NoConnection) => {
+                Err("application frame not sent: no PaperPad connected".into())
+            }
+            Err(error) => Err(format!("ui command error: {error}")),
+        }
     }
 }

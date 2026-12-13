@@ -19,7 +19,7 @@ pub(crate) fn run(
     let run_label = "PaperPad native runtime";
     eprintln!("{run_label} starting transport=true eviocgrab=true");
 
-    let mut power = KindlePowerMonitor::start()?;
+    let power = KindlePowerMonitor::start()?;
     let mut display = MxcfbDisplayBackend::open()?;
     let size = display.dimensions();
     let mut input_reader = EvdevReader::open_exclusive(size)?;
@@ -35,103 +35,143 @@ pub(crate) fn run(
     );
     let mut runtime = PaperpadRuntime::new(size);
 
-    let mut run_result = (|| -> Result<()> {
-        eprintln!(
-            "{run_label} ready width={} height={} exit=local",
-            size.0, size.1
-        );
+    let run_result = drive(
+        &power,
+        &mut display,
+        &mut input_reader,
+        &runtime_wait,
+        &mut paperspoon,
+        &mut runtime,
+        shutdown_requested,
+    );
+    runtime.cancel_contact();
+    let run_result = release_input(&mut input_reader, run_result);
+    let result = restore(power, display, runtime_wait, input_reader, run_result);
+    drop(paperspoon);
+    result
+}
+
+fn drive(
+    power: &KindlePowerMonitor,
+    display: &mut MxcfbDisplayBackend,
+    input_reader: &mut EvdevReader,
+    runtime_wait: &RuntimeWait,
+    paperspoon: &mut Paperspoon,
+    runtime: &mut PaperpadRuntime,
+    shutdown_requested: impl Fn() -> bool,
+) -> Result<()> {
+    let run_label = "PaperPad native runtime";
+    let size = display.dimensions();
+    eprintln!(
+        "{run_label} ready width={} height={} exit=local",
+        size.0, size.1
+    );
+
+    let ready = runtime_wait
+        .wait_for_session(power.fd(), Some(Instant::now()))
+        .context("check Kindle power before initial draw")?;
+    if ready.power.is_some() {
+        return Ok(());
+    }
+    if shutdown_requested() {
+        eprintln!("{run_label} stopped reason=signal");
+        return Ok(());
+    }
+    display.start()?;
+    runtime
+        .service(display, paperspoon)
+        .context("service initial native PaperPad state")?;
+
+    loop {
+        if shutdown_requested() {
+            runtime.cancel_contact();
+            eprintln!("{run_label} stopped reason=signal");
+            return Ok(());
+        }
 
         let ready = runtime_wait
-            .wait_for_session(power.fd(), Some(Instant::now()))
-            .context("check Kindle power before initial draw")?;
+            .wait_for_session(power.fd(), display.next_maintenance_deadline())
+            .context("wait for native PaperPad runtime readiness")?;
         if ready.power.is_some() {
             return Ok(());
         }
         if shutdown_requested() {
+            runtime.cancel_contact();
             eprintln!("{run_label} stopped reason=signal");
             return Ok(());
         }
-        display.start()?;
+
         runtime
-            .service(&mut display, &mut paperspoon)
-            .context("service initial native PaperPad state")?;
+            .service(display, paperspoon)
+            .context("service native PaperPad runtime")?;
 
-        loop {
-            if shutdown_requested() {
-                runtime.cancel_contact();
-                eprintln!("{run_label} stopped reason=signal");
-                return Ok(());
+        if service_input(ready, input_reader, runtime, paperspoon)?
+            == RuntimeControl::ShutdownRequested
+        {
+            eprintln!("{run_label} stopped reason=local_exit");
+            return Ok(());
+        }
+    }
+}
+
+fn service_input(
+    ready: crate::runtime_wait::RuntimeReady,
+    input_reader: &mut EvdevReader,
+    runtime: &mut PaperpadRuntime,
+    paperspoon: &mut Paperspoon,
+) -> Result<RuntimeControl> {
+    if ready.input.readable {
+        let decoded = match input_reader.drain() {
+            Ok(decoded) => decoded,
+            Err(error) => {
+                if error.cancel_contact() {
+                    runtime.cancel_contact();
+                    eprintln!("input source=evdev action=cancel reason=reader_failure");
+                }
+                return Err(error).context("native PaperPad evdev reader failed");
             }
-
-            let ready = runtime_wait
-                .wait_for_session(power.fd(), display.next_maintenance_deadline())
-                .context("wait for native PaperPad runtime readiness")?;
-            if ready.power.is_some() {
-                return Ok(());
-            }
-            if shutdown_requested() {
-                runtime.cancel_contact();
-                eprintln!("{run_label} stopped reason=signal");
-                return Ok(());
-            }
-
-            runtime
-                .service(&mut display, &mut paperspoon)
-                .context("service native PaperPad runtime")?;
-
-            if ready.input.readable {
-                let decoded = match input_reader.drain() {
-                    Ok(decoded) => decoded,
-                    Err(error) => {
-                        if error.cancel_contact() {
-                            runtime.cancel_contact();
-                            eprintln!("input source=evdev action=cancel reason=reader_failure");
-                        }
-                        return Err(error).context("native PaperPad evdev reader failed");
-                    }
-                };
-                for input in decoded {
-                    match input {
-                        DecodedInput::Pointer(event) => {
-                            let input_stamp = latency::stamp();
-                            eprintln!(
-                                "input source=evdev type={:?} detail={} physical_x={} physical_y={}",
-                                event.kind, event.detail, event.point.x, event.point.y,
-                            );
-                            let control = runtime.handle_pointer(
-                                RuntimePointerInput::new(event, input_stamp, None),
-                                &mut paperspoon,
-                            );
-                            if control == RuntimeControl::ShutdownRequested {
-                                eprintln!("{run_label} stopped reason=local_exit");
-                                return Ok(());
-                            }
-                        }
-                        DecodedInput::CancelContact => {
-                            runtime.cancel_contact();
-                            eprintln!("input source=evdev action=cancel reason=decoder_state");
-                        }
+        };
+        for input in decoded {
+            match input {
+                DecodedInput::Pointer(event) => {
+                    let input_stamp = latency::stamp();
+                    eprintln!(
+                        "input source=evdev type={:?} detail={} physical_x={} physical_y={}",
+                        event.kind, event.detail, event.point.x, event.point.y,
+                    );
+                    let control = runtime.handle_pointer(
+                        RuntimePointerInput::new(event, input_stamp, None),
+                        paperspoon,
+                    );
+                    if control == RuntimeControl::ShutdownRequested {
+                        return Ok(control);
                     }
                 }
-            }
-
-            if ready.input.error || ready.input.hung_up || ready.input.invalid {
-                runtime.cancel_contact();
-                eprintln!(
-                    "input source=evdev action=cancel reason=poll_terminal error={} hangup={} invalid={}",
-                    ready.input.error, ready.input.hung_up, ready.input.invalid
-                );
-                return Err(anyhow::anyhow!(
-                    "native PaperPad evdev readiness failed: error={} hangup={} invalid={}",
-                    ready.input.error,
-                    ready.input.hung_up,
-                    ready.input.invalid
-                ));
+                DecodedInput::CancelContact => {
+                    runtime.cancel_contact();
+                    eprintln!("input source=evdev action=cancel reason=decoder_state");
+                }
             }
         }
-    })();
+    }
 
-    runtime.cancel_contact();
+    if ready.input.error || ready.input.hung_up || ready.input.invalid {
+        runtime.cancel_contact();
+        eprintln!(
+            "input source=evdev action=cancel reason=poll_terminal error={} hangup={} invalid={}",
+            ready.input.error, ready.input.hung_up, ready.input.invalid
+        );
+        return Err(anyhow::anyhow!(
+            "native PaperPad evdev readiness failed: error={} hangup={} invalid={}",
+            ready.input.error,
+            ready.input.hung_up,
+            ready.input.invalid
+        ));
+    }
+    Ok(RuntimeControl::Continue)
+}
+
+fn release_input(input_reader: &mut EvdevReader, mut run_result: Result<()>) -> Result<()> {
     if input_reader.shutdown().is_some() {
         eprintln!("input source=evdev action=cancel reason=runtime_shutdown");
     }
@@ -144,6 +184,16 @@ pub(crate) fn run(
             run_result = Err(release_error);
         }
     }
+    run_result
+}
+
+fn restore(
+    mut power: KindlePowerMonitor,
+    mut display: MxcfbDisplayBackend,
+    runtime_wait: RuntimeWait,
+    input_reader: EvdevReader,
+    run_result: Result<()>,
+) -> Result<()> {
     // A power transition may race a manual exit or a runtime error.
     let ready = runtime_wait
         .wait_for_session(power.fd(), Some(Instant::now()))
@@ -157,7 +207,6 @@ pub(crate) fn run(
         None => display.shutdown(),
     });
     drop(display);
-    drop(paperspoon);
 
     match (run_result, cleanup_result) {
         (Err(primary), Err(cleanup_error)) => {

@@ -47,11 +47,7 @@ impl MediaProvider for AppleMusic {
             PlaybackCommand::Seek(_) => return Err("invalid seek position".into()),
         };
         let response = run_script(&args, temp.path(), cancel)?;
-        match response.as_str() {
-            "ok" => Ok(()),
-            "revealed" if command == PlaybackCommand::RevealTrack => Ok(()),
-            _ => Err(format!("Music command rejected: {response}")),
-        }
+        check_response(command, &response)
     }
 
     fn artwork(
@@ -101,6 +97,14 @@ impl MediaProvider for AppleMusic {
     }
 }
 
+fn check_response(command: PlaybackCommand, response: &str) -> Result<(), String> {
+    match response {
+        "ok" => Ok(()),
+        "revealed" if command == PlaybackCommand::RevealTrack => Ok(()),
+        _ => Err(format!("Music command rejected: {response}")),
+    }
+}
+
 fn run_script(args: &[&str], directory: &Path, cancel: &AtomicBool) -> Result<String, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("Music operation cancelled".into());
@@ -117,6 +121,17 @@ fn run_script(args: &[&str], directory: &Path, cancel: &AtomicBool) -> Result<St
         .stderr(stderr)
         .spawn()
         .map_err(|error| format!("launching osascript: {error}"))?;
+    let status = wait_for_script(&mut child, cancel)?;
+    if !status.success() {
+        return Err(format!("osascript {status}: {}", read_text(&stderr_path)?));
+    }
+    read_text(&stdout_path)
+}
+
+fn wait_for_script(
+    child: &mut std::process::Child,
+    cancel: &AtomicBool,
+) -> Result<std::process::ExitStatus, String> {
     let deadline = Instant::now() + TIMEOUT;
     let status = loop {
         match child.try_wait() {
@@ -129,14 +144,10 @@ fn run_script(args: &[&str], directory: &Path, cancel: &AtomicBool) -> Result<St
             Err(error) => break Err(format!("waiting for osascript: {error}")),
         }
     };
-    let status = status.inspect_err(|_| {
+    status.inspect_err(|_| {
         let _ = child.kill();
         let _ = child.wait();
-    })?;
-    if !status.success() {
-        return Err(format!("osascript {status}: {}", read_text(&stderr_path)?));
-    }
-    read_text(&stdout_path)
+    })
 }
 
 fn read_text(path: &Path) -> Result<String, String> {
@@ -196,15 +207,23 @@ fn parse_sample(response: &str, sampled_at: Instant) -> Result<Playback, String>
             "off" => Some(false),
             _ => None,
         },
-        repeat: match repeat {
-            "off" => Some(RepeatMode::Off),
-            "all" => Some(RepeatMode::All),
-            "one" => Some(RepeatMode::One),
-            _ => None,
-        },
+        repeat: parse_repeat(repeat),
         rate: if state == "playing" { 1.0 } else { 0.0 },
         sampled_at,
     };
+    playback_state(state, track)
+}
+
+fn parse_repeat(value: &str) -> Option<RepeatMode> {
+    match value {
+        "off" => Some(RepeatMode::Off),
+        "all" => Some(RepeatMode::All),
+        "one" => Some(RepeatMode::One),
+        _ => None,
+    }
+}
+
+fn playback_state(state: &str, track: Track) -> Result<Playback, String> {
     match state {
         "playing" => Ok(Playback::Playing(track)),
         "paused" => Ok(Playback::Paused(track)),

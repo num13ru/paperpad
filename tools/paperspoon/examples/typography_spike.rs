@@ -108,20 +108,8 @@ impl SpikeRenderer {
             buffer.set_wrap(Wrap::None);
             buffer.set_text(text, &attrs, Shaping::Advanced, None);
 
-            let mut glyph_count = 0;
-            let mut missing_glyph_count = 0;
-            let mut max_line_width = 0.0_f32;
-            let mut font_ids = BTreeSet::new();
-            for run in buffer.layout_runs() {
-                glyph_count += run.glyphs.len();
-                missing_glyph_count += run
-                    .glyphs
-                    .iter()
-                    .filter(|glyph| glyph.glyph_id == 0)
-                    .count();
-                font_ids.extend(run.glyphs.iter().map(|glyph| glyph.font_id));
-                max_line_width = max_line_width.max(run.line_w);
-            }
+            let (glyph_count, missing_glyph_count, max_line_width, font_ids) =
+                glyph_metrics(&mut buffer);
 
             buffer.draw(
                 &mut self.glyph_cache,
@@ -176,6 +164,26 @@ impl SpikeRenderer {
     }
 }
 
+fn glyph_metrics(
+    buffer: &mut cosmic_text::BorrowedWithFontSystem<'_, Buffer>,
+) -> (usize, usize, f32, BTreeSet<fontdb::ID>) {
+    let mut glyph_count = 0;
+    let mut missing_glyph_count = 0;
+    let mut max_line_width = 0.0_f32;
+    let mut font_ids = BTreeSet::new();
+    for run in buffer.layout_runs() {
+        glyph_count += run.glyphs.len();
+        missing_glyph_count += run
+            .glyphs
+            .iter()
+            .filter(|glyph| glyph.glyph_id == 0)
+            .count();
+        font_ids.extend(run.glyphs.iter().map(|glyph| glyph.font_id));
+        max_line_width = max_line_width.max(run.line_w);
+    }
+    (glyph_count, missing_glyph_count, max_line_width, font_ids)
+}
+
 #[derive(Clone, Debug)]
 struct Profile<'a> {
     name: &'a str,
@@ -218,36 +226,38 @@ fn main() -> Result<(), Box<dyn Error>> {
             run_profile(&output_dir, &profile, font_size)?;
         }
     }
-    verify_embedded_fallback()?;
+    SpikeRenderer::new(&[IBM_PLEX_MONO_MEDIUM, INTER_VARIABLE]).verify_fallback()?;
     Ok(())
 }
 
-fn verify_embedded_fallback() -> Result<(), Box<dyn Error>> {
-    let profile = Profile {
-        name: "ibm-plex-mono-with-inter-fallback",
-        family: "IBM Plex Mono",
-        weight: Weight::MEDIUM,
-        bytes: IBM_PLEX_MONO_MEDIUM,
-        font_sizes: &[18],
-    };
-    let mut renderer = SpikeRenderer::new(&[IBM_PLEX_MONO_MEDIUM, INTER_VARIABLE]);
-    let fallback = renderer.render(&profile, 18, 64, 36, "Ω");
-    if fallback.missing_glyph_count != 0 || fallback.font_families != ["Inter Variable".to_string()]
-    {
-        let available_families = renderer
-            .font_system
-            .db()
-            .faces()
-            .map(|face| face.families.clone())
-            .collect::<Vec<_>>();
-        return Err(format!(
-            "embedded fallback probe expected Inter Variable, got {:?}; database faces: {:?}",
-            fallback.font_families, available_families
-        )
-        .into());
+impl SpikeRenderer {
+    fn verify_fallback(&mut self) -> Result<(), Box<dyn Error>> {
+        let profile = Profile {
+            name: "ibm-plex-mono-with-inter-fallback",
+            family: "IBM Plex Mono",
+            weight: Weight::MEDIUM,
+            bytes: IBM_PLEX_MONO_MEDIUM,
+            font_sizes: &[18],
+        };
+        let fallback = self.render(&profile, 18, 64, 36, "Ω");
+        if fallback.missing_glyph_count != 0
+            || fallback.font_families != ["Inter Variable".to_string()]
+        {
+            let available_families = self
+                .font_system
+                .db()
+                .faces()
+                .map(|face| face.families.clone())
+                .collect::<Vec<_>>();
+            return Err(format!(
+                "embedded fallback probe expected Inter Variable, got {:?}; database faces: {:?}",
+                fallback.font_families, available_families
+            )
+            .into());
+        }
+        println!("fallback-probe\tIBM Plex Mono Ω -> Inter Variable");
+        Ok(())
     }
-    println!("fallback-probe\tIBM Plex Mono Ω -> Inter Variable");
-    Ok(())
 }
 
 fn run_profile(
@@ -267,6 +277,49 @@ fn run_profile(
 
     let repeat = renderer.render(profile, font_size, SAMPLE_WIDTH, height, SAMPLE_TEXT);
     let repeatable = cold == repeat;
+    validate_sample(&cold, profile, font_size, repeatable)?;
+    let (iiii_width, wwww_width, av_kerning) = check_spacing(profile, font_size, &mut renderer)?;
+
+    let started = Instant::now();
+    for _ in 0..WARM_ITERATIONS {
+        let _ = renderer.render(profile, font_size, SAMPLE_WIDTH, height, SAMPLE_TEXT);
+    }
+    let warm_mean = started.elapsed() / WARM_ITERATIONS;
+
+    let stem = format!("{}-{font_size}px", profile.name);
+    write_pbm(
+        &output_dir.join(format!("{stem}-mono1.pbm")),
+        &cold,
+        MONO_THRESHOLD,
+    )?;
+    write_pgm(&output_dir.join(format!("{stem}-gray8.pgm")), &cold)?;
+
+    println!(
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{}\t{}",
+        profile.name,
+        font_size,
+        profile.bytes.len(),
+        as_micros(initialization),
+        as_micros(cold_duration),
+        as_micros(warm_mean),
+        cold.glyph_count,
+        cold.missing_glyph_count,
+        cold.max_line_width_millipixels as f64 / 1000.0,
+        f64::from(iiii_width) / 1000.0,
+        f64::from(wwww_width) / 1000.0,
+        av_kerning as f64 / 1000.0,
+        renderer.glyph_cache.image_cache.len(),
+        repeatable,
+    );
+    Ok(())
+}
+
+fn validate_sample(
+    cold: &CoverageMask,
+    profile: &Profile<'_>,
+    font_size: u16,
+    repeatable: bool,
+) -> Result<(), Box<dyn Error>> {
     if cold.glyph_count == 0 {
         return Err(format!("{} {font_size}px shaped no glyphs", profile.name).into());
     }
@@ -302,12 +355,19 @@ fn run_profile(
         )
         .into());
     }
+    Ok(())
+}
 
-    let iiii_width = measured_width(&mut renderer, profile, font_size, "iiii");
-    let wwww_width = measured_width(&mut renderer, profile, font_size, "WWWW");
-    let a_width = measured_width(&mut renderer, profile, font_size, "A");
-    let v_width = measured_width(&mut renderer, profile, font_size, "V");
-    let av_width = measured_width(&mut renderer, profile, font_size, "AV");
+fn check_spacing(
+    profile: &Profile<'_>,
+    font_size: u16,
+    renderer: &mut SpikeRenderer,
+) -> Result<(u32, u32, i64), Box<dyn Error>> {
+    let iiii_width = measured_width(renderer, profile, font_size, "iiii");
+    let wwww_width = measured_width(renderer, profile, font_size, "WWWW");
+    let a_width = measured_width(renderer, profile, font_size, "A");
+    let v_width = measured_width(renderer, profile, font_size, "V");
+    let av_width = measured_width(renderer, profile, font_size, "AV");
     let av_kerning = i64::from(a_width) + i64::from(v_width) - i64::from(av_width);
     if profile.family == "IBM Plex Mono" && iiii_width != wwww_width {
         return Err(format!(
@@ -330,39 +390,7 @@ fn run_profile(
         )
         .into());
     }
-
-    let started = Instant::now();
-    for _ in 0..WARM_ITERATIONS {
-        let _ = renderer.render(profile, font_size, SAMPLE_WIDTH, height, SAMPLE_TEXT);
-    }
-    let warm_mean = started.elapsed() / WARM_ITERATIONS;
-
-    let stem = format!("{}-{font_size}px", profile.name);
-    write_pbm(
-        &output_dir.join(format!("{stem}-mono1.pbm")),
-        &cold,
-        MONO_THRESHOLD,
-    )?;
-    write_pgm(&output_dir.join(format!("{stem}-gray8.pgm")), &cold)?;
-
-    println!(
-        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{}\t{}",
-        profile.name,
-        font_size,
-        profile.bytes.len(),
-        as_micros(initialization),
-        as_micros(cold_duration),
-        as_micros(warm_mean),
-        cold.glyph_count,
-        cold.missing_glyph_count,
-        cold.max_line_width_millipixels as f64 / 1000.0,
-        f64::from(iiii_width) / 1000.0,
-        f64::from(wwww_width) / 1000.0,
-        av_kerning as f64 / 1000.0,
-        renderer.glyph_cache.image_cache.len(),
-        repeatable,
-    );
-    Ok(())
+    Ok((iiii_width, wwww_width, av_kerning))
 }
 
 fn measured_width(

@@ -73,63 +73,67 @@ impl TuiApp {
                 self.editor = None;
                 Some(Effect::Status(self.viewport_label()))
             }
-            EditorKind::GrayValue => {
-                let parsed = value.parse::<u8>();
-                let Ok(gray) = parsed else {
-                    let err_value = value.clone();
-                    self.editor = Some(EditorState {
-                        kind: EditorKind::GrayValue,
-                        value,
-                    });
-                    return Some(Effect::Error(format!(
-                        "Invalid gray value '{err_value}'; expected an integer 0 through 255"
-                    )));
-                };
-                self.editor = None;
-                let (width, height) = match self.frame_dimensions() {
-                    Some((w, h)) => (w, h),
-                    None => {
-                        return Some(Effect::Error(
-                            "No active viewport; cannot send a Gray8 frame".to_string(),
-                        ));
-                    }
-                };
-                match DiagnosticFrame::new(DiagnosticPattern::Gray(gray), width, height) {
-                    Ok(frame) => Some(Effect::Command(OperatorCommand::Frame(frame))),
-                    Err(error) => Some(Effect::Error(error)),
-                }
-            }
-            EditorKind::JpegPath => {
-                if value.is_empty() {
-                    self.editor = Some(EditorState {
-                        kind: EditorKind::JpegPath,
-                        value,
-                    });
-                    return Some(Effect::Error("JPEG path cannot be empty".to_string()));
-                }
-                self.editor = None;
-                Some(Effect::Command(OperatorCommand::Jpeg(PathBuf::from(value))))
-            }
-            EditorKind::SeekSeconds => {
-                let parsed = value
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|seconds| seconds.is_finite() && *seconds >= 0.0);
-                let Some(seconds) = parsed else {
-                    let err_value = value.clone();
-                    self.editor = Some(EditorState {
-                        kind: EditorKind::SeekSeconds,
-                        value,
-                    });
-                    return Some(Effect::Error(format!(
-                        "Invalid seek position '{err_value}'; expected finite nonnegative seconds"
-                    )));
-                };
-                self.editor = None;
-                Some(Effect::Command(OperatorCommand::LiveNowPlaying(
-                    LiveCommand::Fake(FakeChange::Seek(seconds)),
-                )))
-            }
+            EditorKind::GrayValue => self.confirm_gray(value),
+            EditorKind::JpegPath => self.confirm_jpeg(value),
+            EditorKind::SeekSeconds => self.confirm_seek(value),
         }
+    }
+
+    fn confirm_gray(&mut self, value: String) -> Option<Effect> {
+        let parsed = value.parse::<u8>();
+        let Ok(gray) = parsed else {
+            let err_value = value.clone();
+            self.editor = Some(EditorState {
+                kind: EditorKind::GrayValue,
+                value,
+            });
+            return Some(Effect::Error(format!(
+                "Invalid gray value '{err_value}'; expected an integer 0 through 255"
+            )));
+        };
+        self.editor = None;
+        let (width, height) = match self.frame_dimensions() {
+            Some((w, h)) => (w, h),
+            None => {
+                return Some(Effect::Error(
+                    "No active viewport; cannot send a Gray8 frame".to_string(),
+                ));
+            }
+        };
+        match DiagnosticFrame::new(DiagnosticPattern::Gray(gray), width, height) {
+            Ok(frame) => Some(Effect::Command(OperatorCommand::Frame(frame))),
+            Err(error) => Some(Effect::Error(error)),
+        }
+    }
+    fn confirm_jpeg(&mut self, value: String) -> Option<Effect> {
+        if value.is_empty() {
+            self.editor = Some(EditorState {
+                kind: EditorKind::JpegPath,
+                value,
+            });
+            return Some(Effect::Error("JPEG path cannot be empty".to_string()));
+        }
+        self.editor = None;
+        Some(Effect::Command(OperatorCommand::Jpeg(PathBuf::from(value))))
+    }
+    fn confirm_seek(&mut self, value: String) -> Option<Effect> {
+        let parsed = value
+            .parse::<f64>()
+            .ok()
+            .filter(|seconds| seconds.is_finite() && *seconds >= 0.0);
+        let Some(seconds) = parsed else {
+            let err_value = value.clone();
+            self.editor = Some(EditorState {
+                kind: EditorKind::SeekSeconds,
+                value,
+            });
+            return Some(Effect::Error(format!(
+                "Invalid seek position '{err_value}'; expected finite nonnegative seconds"
+            )));
+        };
+        self.editor = None;
+        Some(Effect::Command(OperatorCommand::LiveNowPlaying(
+            LiveCommand::Fake(FakeChange::Seek(seconds)),
+        )))
     }
 }

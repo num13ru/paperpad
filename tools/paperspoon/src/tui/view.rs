@@ -240,26 +240,7 @@ fn render_groups(
             Style::new().fg(ACCENT).add_modifier(Modifier::BOLD),
         );
         let title_width = title.width();
-        let mut labels = Vec::new();
-        for (button_index, button) in group.buttons.iter().enumerate() {
-            let is_selected =
-                view.focused_group == Some(group_index) && button_index == view.selected_button;
-            let style = if is_selected {
-                Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)
-            } else if button.enabled {
-                Style::new().fg(Color::White)
-            } else {
-                Style::new().fg(DIM).add_modifier(Modifier::DIM)
-            };
-            let label = if !button.enabled {
-                format!("({}) ", button.label)
-            } else if is_selected {
-                format!("»{}« ", button.label)
-            } else {
-                format!("[{}] ", button.label)
-            };
-            labels.push(Span::styled(label, style));
-        }
+        let labels = button_labels(view, group_index, group);
         let selected = if view.focused_group == Some(group_index) {
             view.selected_button
         } else {
@@ -300,6 +281,30 @@ fn render_groups(
         frame.render_widget(Paragraph::new(Line::from(spans)), chunk);
     }
     hits
+}
+
+fn button_labels(view: &TuiView<'_>, group_index: usize, group: &GroupSpec) -> Vec<Span<'static>> {
+    let mut labels = Vec::new();
+    for (button_index, button) in group.buttons.iter().enumerate() {
+        let is_selected =
+            view.focused_group == Some(group_index) && button_index == view.selected_button;
+        let style = if is_selected {
+            Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)
+        } else if button.enabled {
+            Style::new().fg(Color::White)
+        } else {
+            Style::new().fg(DIM).add_modifier(Modifier::DIM)
+        };
+        let label = if !button.enabled {
+            format!("({}) ", button.label)
+        } else if is_selected {
+            format!("»{}« ", button.label)
+        } else {
+            format!("[{}] ", button.label)
+        };
+        labels.push(Span::styled(label, style));
+    }
+    labels
 }
 
 fn render_footer(view: &TuiView<'_>, area: Rect, frame: &mut Frame<'_>) {

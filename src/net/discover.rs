@@ -129,27 +129,12 @@ fn discover_paperspoon_with_targets_schedule(
     probe_count: u32,
     probe_window: Duration,
 ) -> Result<SocketAddr> {
-    if targets.is_empty() {
-        return Err(anyhow::anyhow!("discovery has no probe targets"));
-    }
-    let socket = UdpSocket::bind(bind_addr)
-        .with_context(|| format!("discovery bind address={bind_addr}"))?;
-    socket
-        .set_broadcast(true)
-        .context("discovery enable broadcast")?;
-
-    let nonce = fresh_nonce();
-    eprintln!(
-        "discovery bind address={}",
-        socket
-            .local_addr()
-            .context("discovery read local address")?
-    );
+    let (socket, nonce) = prepare_probe(bind_addr, targets)?;
 
     let mut responses: Vec<(SocketAddr, u16)> = Vec::new();
     let deadline = Instant::now() + probe_count * probe_window;
 
-    'probe: for attempt in 1..=probe_count {
+    for attempt in 1..=probe_count {
         if Instant::now() >= deadline {
             break;
         }
@@ -163,48 +148,51 @@ fn discover_paperspoon_with_targets_schedule(
         }
 
         let probe_deadline = std::cmp::min(Instant::now() + probe_window, deadline);
-        loop {
-            let remaining = probe_deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                eprintln!("discovery probe window elapsed attempt={attempt}");
-                continue 'probe;
-            }
-            socket
-                .set_read_timeout(Some(remaining))
-                .context("discovery set read timeout")?;
+        collect_responses(&socket, probe_deadline, &nonce, &mut responses)?;
+        eprintln!("discovery probe window elapsed attempt={attempt}");
+    }
+    drop(socket);
+    resolve_responses(responses)
+}
 
-            let mut buffer = [0u8; 256];
-            match socket.recv_from(&mut buffer) {
-                Ok((count, source)) => {
-                    eprintln!("discovery response from={source} bytes={count}");
-                    let Some((response_nonce, port)) = parse_here(&buffer[..count]) else {
-                        eprintln!("discovery response invalid from={source}");
-                        continue;
-                    };
-                    if response_nonce != nonce {
-                        eprintln!("discovery response nonce-mismatch from={source}");
-                        continue;
-                    }
-                    eprintln!("discovery response valid endpoint={}:{port}", source.ip());
+fn collect_responses(
+    socket: &UdpSocket,
+    probe_deadline: Instant,
+    nonce: &str,
+    responses: &mut Vec<(SocketAddr, u16)>,
+) -> Result<()> {
+    loop {
+        let remaining = probe_deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(());
+        }
+        socket
+            .set_read_timeout(Some(remaining))
+            .context("discovery set read timeout")?;
+
+        let mut buffer = [0u8; 256];
+        match socket.recv_from(&mut buffer) {
+            Ok((count, source)) => {
+                if let Some(port) = response_port(source, &buffer[..count], nonce) {
                     responses.push((source, port));
                 }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    eprintln!("discovery probe window elapsed attempt={attempt}");
-                    continue 'probe;
-                }
-                Err(error) => {
-                    return Err(error).context("discovery receive");
-                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Ok(());
+            }
+            Err(error) => {
+                return Err(error).context("discovery receive");
             }
         }
     }
+}
 
-    drop(socket);
+fn resolve_responses(responses: Vec<(SocketAddr, u16)>) -> Result<SocketAddr> {
     match select_endpoint(responses.into_iter()) {
         Ok(endpoint) => {
             eprintln!("discovery result endpoint={endpoint}");
@@ -217,6 +205,39 @@ fn discover_paperspoon_with_targets_schedule(
             "discovery failed: multiple PaperSpoon responders: {endpoints:?}"
         )),
     }
+}
+
+fn response_port(source: SocketAddr, bytes: &[u8], nonce: &str) -> Option<u16> {
+    eprintln!("discovery response from={source} bytes={}", bytes.len());
+    let Some((response_nonce, port)) = parse_here(bytes) else {
+        eprintln!("discovery response invalid from={source}");
+        return None;
+    };
+    if response_nonce != nonce {
+        eprintln!("discovery response nonce-mismatch from={source}");
+        return None;
+    }
+    eprintln!("discovery response valid endpoint={}:{port}", source.ip());
+    Some(port)
+}
+
+fn prepare_probe(bind_addr: SocketAddr, targets: &[SocketAddr]) -> Result<(UdpSocket, String)> {
+    if targets.is_empty() {
+        return Err(anyhow::anyhow!("discovery has no probe targets"));
+    }
+    let socket = UdpSocket::bind(bind_addr)
+        .with_context(|| format!("discovery bind address={bind_addr}"))?;
+    socket
+        .set_broadcast(true)
+        .context("discovery enable broadcast")?;
+    let nonce = fresh_nonce();
+    eprintln!(
+        "discovery bind address={}",
+        socket
+            .local_addr()
+            .context("discovery read local address")?
+    );
+    Ok((socket, nonce))
 }
 
 /// Generate a fresh per-attempt nonce (hex-encoded pseudo-random bytes).
