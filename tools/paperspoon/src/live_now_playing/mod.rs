@@ -118,6 +118,22 @@ struct State {
 }
 
 impl State {
+    fn describe(&self) -> String {
+        let client = if self.target.is_some() {
+            "Gray8 connected"
+        } else {
+            "waiting for Gray8"
+        };
+        let last_error = self
+            .error
+            .as_ref()
+            .map_or(String::new(), |error| format!(" error={error}"));
+        format!(
+            "Now Playing active state={} client={client}{last_error}",
+            self.playback.label()
+        )
+    }
+
     fn new(target: Option<FrameTarget>) -> Self {
         Self {
             playback: Playback::Unavailable,
@@ -195,28 +211,8 @@ impl State {
         if invalid_arm {
             self.contact = Contact::Cancelled;
         }
-        let metadata_changed = match (old, new) {
-            (Some(old), Some(new)) => {
-                old.title != new.title
-                    || old.artist != new.artist
-                    || old.album != new.album
-                    || old.duration() != new.duration()
-                    || old.rate != new.rate
-                    || old.shuffle != new.shuffle
-                    || old.repeat != new.repeat
-            }
-            (None, None) => false,
-            _ => true,
-        };
-        let position_changed = match (self.playback.position(now), playback.position(now)) {
-            (Some(old), Some(new)) if matches!(playback, Playback::Playing(_)) => {
-                (old - new).abs() >= 0.4
-                    || (!playback.progress_active(now) && old.floor() != new.floor())
-            }
-            (Some(old), Some(new)) => old != new,
-            (None, None) => false,
-            _ => true,
-        };
+        let metadata_changed = metadata_changed(old, new);
+        let position_changed = self.position_changed(&playback, now);
         // A fresh anchor can restart progress after an overdue sample.
         let resumes_progress = !self.playback.progress_active(now) && playback.progress_active(now);
         let changed = track_changed
@@ -230,6 +226,18 @@ impl State {
             self.revision += 1;
         }
         changed
+    }
+
+    fn position_changed(&self, playback: &Playback, now: Instant) -> bool {
+        match (self.playback.position(now), playback.position(now)) {
+            (Some(old), Some(new)) if matches!(playback, Playback::Playing(_)) => {
+                (old - new).abs() >= 0.4
+                    || (!playback.progress_active(now) && old.floor() != new.floor())
+            }
+            (Some(old), Some(new)) => old != new,
+            (None, None) => false,
+            _ => true,
+        }
     }
 
     fn pointer(&mut self, pointer: V2Pointer) -> Option<MediaWork> {
@@ -273,6 +281,25 @@ impl State {
                 })
             }
         }
+    }
+}
+
+fn metadata_changed(
+    old: Option<&paperspoon::now_playing_provider::Track>,
+    new: Option<&paperspoon::now_playing_provider::Track>,
+) -> bool {
+    match (old, new) {
+        (Some(old), Some(new)) => {
+            old.title != new.title
+                || old.artist != new.artist
+                || old.album != new.album
+                || old.duration() != new.duration()
+                || old.rate != new.rate
+                || old.shuffle != new.shuffle
+                || old.repeat != new.repeat
+        }
+        (None, None) => false,
+        _ => true,
     }
 }
 
@@ -432,7 +459,7 @@ impl LiveNowPlaying {
             return "Now Playing stopped".into();
         };
         let state = session.shared.state.lock().expect("Now Playing state");
-        Self::describe(&state)
+        state.describe()
     }
 
     pub(crate) fn try_status(&self) -> Option<String> {
@@ -441,23 +468,7 @@ impl LiveNowPlaying {
             return Some("Now Playing stopped".into());
         };
         let state = session.shared.state.try_lock().ok()?;
-        Some(Self::describe(&state))
-    }
-
-    fn describe(state: &State) -> String {
-        let client = if state.target.is_some() {
-            "Gray8 connected"
-        } else {
-            "waiting for Gray8"
-        };
-        let last_error = state
-            .error
-            .as_ref()
-            .map_or(String::new(), |error| format!(" error={error}"));
-        format!(
-            "Now Playing active state={} client={client}{last_error}",
-            state.playback.label()
-        )
+        Some(state.describe())
     }
 
     pub(crate) fn refresh(&self) -> Result<(), String> {

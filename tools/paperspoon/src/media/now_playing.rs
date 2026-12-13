@@ -60,14 +60,7 @@ pub fn load_now_playing_frame(width: u16, height: u16) -> Result<Gray8Frame, Str
 
     let response = response_rx
         .recv_timeout(HELPER_RESPONSE_TIMEOUT)
-        .map_err(|error| match error {
-            mpsc::RecvTimeoutError::Timeout => {
-                "Now Playing acquisition timed out before a usable snapshot arrived".to_string()
-            }
-            mpsc::RecvTimeoutError::Disconnected => {
-                "Now Playing helper response reader stopped unexpectedly".to_string()
-            }
-        });
+        .map_err(response_error);
     let cleanup = terminate_process_group(&mut child);
     if let Some(file) = diagnostics {
         log_helper_diagnostics(file);
@@ -344,8 +337,16 @@ fn bounded_error_bytes(error: &str) -> Vec<u8> {
 }
 
 #[cfg(target_os = "macos")]
+fn response_error(error: std::sync::mpsc::RecvTimeoutError) -> String {
+    use std::sync::mpsc::RecvTimeoutError::*;
+    match error {
+        Timeout => "Now Playing acquisition timed out before a usable snapshot arrived".to_string(),
+        Disconnected => "Now Playing helper response reader stopped unexpectedly".to_string(),
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn terminate_process_group(child: &mut std::process::Child) -> Result<(), String> {
-    use std::io;
     use std::time::{Duration, Instant};
 
     let process_group = i32::try_from(child.id())
@@ -377,6 +378,12 @@ fn terminate_process_group(child: &mut std::process::Child) -> Result<(), String
         signal_process_group(process_group, "KILL")?;
     }
 
+    wait_for_group_exit(process_group)
+}
+
+#[cfg(target_os = "macos")]
+fn wait_for_group_exit(process_group: i32) -> Result<(), String> {
+    use std::time::{Duration, Instant};
     let gone_deadline = Instant::now() + Duration::from_millis(250);
     while Instant::now() < gone_deadline && process_group_exists(process_group)? {
         std::thread::sleep(Duration::from_millis(10));
@@ -384,45 +391,48 @@ fn terminate_process_group(child: &mut std::process::Child) -> Result<(), String
     if process_group_exists(process_group)? {
         return Err("Now Playing helper process group did not terminate".to_string());
     }
-    return Ok(());
+    Ok(())
+}
 
-    fn signal_process_group(process_group: i32, signal: &str) -> Result<(), String> {
-        // Separate argv entries avoid a shell; the validated negative id targets
-        // only the dedicated group created for this helper.
-        let output = std::process::Command::new("/bin/kill")
-            .arg(format!("-{signal}"))
-            .arg("--")
-            .arg(format!("-{process_group}"))
-            .output()
-            .map_err(|error| format!("failed to launch /bin/kill for helper group: {error}"))?;
-        if output.status.success() {
-            return Ok(());
-        }
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if !process_group_exists(process_group)? {
-            Ok(())
-        } else {
-            Err(format!(
-                "failed to signal Now Playing helper group with {signal}: {}",
-                stderr.trim()
-            ))
-        }
+#[cfg(target_os = "macos")]
+fn signal_process_group(process_group: i32, signal: &str) -> Result<(), String> {
+    // Separate argv entries avoid a shell; the validated negative id targets
+    // only the dedicated group created for this helper.
+    let output = std::process::Command::new("/bin/kill")
+        .arg(format!("-{signal}"))
+        .arg("--")
+        .arg(format!("-{process_group}"))
+        .output()
+        .map_err(|error| format!("failed to launch /bin/kill for helper group: {error}"))?;
+    if output.status.success() {
+        return Ok(());
     }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !process_group_exists(process_group)? {
+        Ok(())
+    } else {
+        Err(format!(
+            "failed to signal Now Playing helper group with {signal}: {}",
+            stderr.trim()
+        ))
+    }
+}
 
-    fn process_group_exists(process_group: i32) -> Result<bool, String> {
-        // SAFETY: Signal 0 performs an existence/permission check only.
-        let result = unsafe { libc::kill(-process_group, 0) };
-        if result == 0 {
-            return Ok(true);
-        }
-        let error = io::Error::last_os_error();
-        match error.raw_os_error() {
-            Some(libc::ESRCH) => Ok(false),
-            Some(libc::EPERM) => Ok(true),
-            _ => Err(format!(
-                "failed to inspect Now Playing helper group: {error}"
-            )),
-        }
+#[cfg(target_os = "macos")]
+fn process_group_exists(process_group: i32) -> Result<bool, String> {
+    use std::io;
+    // SAFETY: Signal 0 performs an existence/permission check only.
+    let result = unsafe { libc::kill(-process_group, 0) };
+    if result == 0 {
+        return Ok(true);
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ESRCH) => Ok(false),
+        Some(libc::EPERM) => Ok(true),
+        _ => Err(format!(
+            "failed to inspect Now Playing helper group: {error}"
+        )),
     }
 }
 

@@ -164,18 +164,7 @@ pub fn read_next_frame(
         V2DecodeResult::Incomplete { additional } => additional,
         V2DecodeResult::Complete { .. } => 0,
     };
-    let total = V2_HEADER_LEN.checked_add(additional).ok_or_else(|| {
-        FrameReadError::FramingInvariant("message length overflowed usize".into())
-    })?;
-    let mut encoded = Vec::new();
-    encoded
-        .try_reserve_exact(total)
-        .map_err(|source| FrameReadError::Allocation {
-            requested: total,
-            source,
-        })?;
-    encoded.extend_from_slice(&header);
-    encoded.resize(total, 0);
+    let mut encoded = allocate_message(header, additional)?;
     if additional != 0 {
         let received =
             read_until_eof_or_full(reader, &mut encoded[V2_HEADER_LEN..], ReadPhase::Payload)?;
@@ -187,7 +176,15 @@ pub fn read_next_frame(
         }
     }
 
-    let message = match decode_v2_message(&encoded).map_err(FrameReadError::Decode)? {
+    decode_frame(&encoded, expected_width, expected_height).map(Some)
+}
+
+fn decode_frame(
+    encoded: &[u8],
+    expected_width: u16,
+    expected_height: u16,
+) -> Result<ReceivedFrame, FrameReadError> {
+    let message = match decode_v2_message(encoded).map_err(FrameReadError::Decode)? {
         V2DecodeResult::Complete { message, consumed } if consumed == encoded.len() => message,
         V2DecodeResult::Complete { consumed, .. } => {
             return Err(FrameReadError::FramingInvariant(format!(
@@ -216,13 +213,32 @@ pub fn read_next_frame(
     }
     let frame_id = frame.frame_id();
     let frame = frame.to_owned_frame().map_err(FrameReadError::Frame)?;
-    Ok(Some(ReceivedFrame {
+    Ok(ReceivedFrame {
         frame_id,
         frame,
         encoding: v3::Encoding::Raw,
         wire_bytes: encoded.len(),
         decode_elapsed: std::time::Duration::ZERO,
-    }))
+    })
+}
+
+fn allocate_message(
+    header: [u8; V2_HEADER_LEN],
+    additional: usize,
+) -> Result<Vec<u8>, FrameReadError> {
+    let total = V2_HEADER_LEN.checked_add(additional).ok_or_else(|| {
+        FrameReadError::FramingInvariant("message length overflowed usize".into())
+    })?;
+    let mut encoded = Vec::new();
+    encoded
+        .try_reserve_exact(total)
+        .map_err(|source| FrameReadError::Allocation {
+            requested: total,
+            source,
+        })?;
+    encoded.extend_from_slice(&header);
+    encoded.resize(total, 0);
+    Ok(encoded)
 }
 
 pub(crate) fn read_next_v3_frame(

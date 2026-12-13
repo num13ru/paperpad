@@ -47,32 +47,15 @@ pub(super) fn rasterize_system_ui(screen: ScreenLayout, connected: bool) -> Resu
     let height = usize::from(bounds.height);
     for y in top..top + height {
         for x in left..left + width {
-            if x - left < BORDER_THICKNESS
-                || left + width - 1 - x < BORDER_THICKNESS
-                || y - top < BORDER_THICKNESS
-                || top + height - 1 - y < BORDER_THICKNESS
+            if (x - left).min(left + width - 1 - x) < BORDER_THICKNESS
+                || (y - top).min(top + height - 1 - y) < BORDER_THICKNESS
             {
                 bytes[y * stride + x] = BLACK;
             }
         }
     }
 
-    // The font is baked at its physical size. Narrow layouts keep the local
-    // outline and hit target but omit the label instead of distorting it.
-    let label_fits = EXIT_LABEL_WIDTH <= width.saturating_sub(2 * BORDER_THICKNESS)
-        && EXIT_LABEL_HEIGHT <= height.saturating_sub(2 * BORDER_THICKNESS);
-    if label_fits {
-        let text_left = left + (width - EXIT_LABEL_WIDTH) / 2;
-        let text_top = top + (height - EXIT_LABEL_HEIGHT) / 2;
-        for glyph_y in 0..EXIT_LABEL_HEIGHT {
-            for glyph_x in 0..EXIT_LABEL_WIDTH {
-                let byte = EXIT_LABEL_BITS[glyph_y * EXIT_LABEL_STRIDE + glyph_x / 8];
-                if byte & (0x80 >> (glyph_x % 8)) != 0 {
-                    bytes[(text_top + glyph_y) * stride + text_left + glyph_x] = BLACK;
-                }
-            }
-        }
-    }
+    draw_exit_label(stride, &mut bytes, left, top, width, height);
 
     if let Some(indicator) = connection_indicator_bounds(screen_width, screen_height) {
         let indicator_left = usize::from(indicator.x - region.x);
@@ -101,6 +84,32 @@ pub(super) fn rasterize_system_ui(screen: ScreenLayout, connected: bool) -> Resu
         stride,
         bytes,
     })
+}
+
+fn draw_exit_label(
+    stride: usize,
+    bytes: &mut [u8],
+    left: usize,
+    top: usize,
+    width: usize,
+    height: usize,
+) {
+    // The font is baked at its physical size. Narrow layouts keep the local
+    // outline and hit target but omit the label instead of distorting it.
+    let label_fits = EXIT_LABEL_WIDTH <= width.saturating_sub(2 * BORDER_THICKNESS)
+        && EXIT_LABEL_HEIGHT <= height.saturating_sub(2 * BORDER_THICKNESS);
+    if label_fits {
+        let text_left = left + (width - EXIT_LABEL_WIDTH) / 2;
+        let text_top = top + (height - EXIT_LABEL_HEIGHT) / 2;
+        for glyph_y in 0..EXIT_LABEL_HEIGHT {
+            for glyph_x in 0..EXIT_LABEL_WIDTH {
+                let byte = EXIT_LABEL_BITS[glyph_y * EXIT_LABEL_STRIDE + glyph_x / 8];
+                if byte & (0x80 >> (glyph_x % 8)) != 0 {
+                    bytes[(text_top + glyph_y) * stride + text_left + glyph_x] = BLACK;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

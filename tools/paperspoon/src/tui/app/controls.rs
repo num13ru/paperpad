@@ -101,85 +101,97 @@ impl TuiApp {
                     kind: ButtonKind::JpegEditor,
                 }],
             },
-            Group {
-                title: "Now Playing".to_string(),
-                buttons: vec![
-                    Button {
-                        label: "Start".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Start),
-                    },
-                    Button {
-                        label: "Stop".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Stop),
-                    },
-                    Button {
-                        label: "Status".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Status),
-                    },
-                    Button {
-                        label: "Refresh".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Refresh),
-                    },
-                    Button {
-                        label: "Snapshot".to_string(),
-                        kind: ButtonKind::NowPlaying,
-                    },
-                ],
-            },
-            Group {
-                title: "Video".to_string(),
-                buttons: [
-                    ("Play Bayer", VideoCommand::Play(VideoMode::Bayer)),
-                    ("Play threshold", VideoCommand::Play(VideoMode::Threshold)),
-                    ("Play blue noise", VideoCommand::Play(VideoMode::BlueNoise)),
-                    ("Pause / Resume", VideoCommand::PauseResume),
-                    ("Stop", VideoCommand::Stop),
-                    ("Status", VideoCommand::Status),
-                ]
-                .into_iter()
-                .map(|(label, command)| Button {
-                    label: label.to_string(),
-                    kind: ButtonKind::Video(command),
-                })
-                .collect(),
-            },
-            Group {
-                title: "Test provider".to_string(),
-                buttons: vec![
-                    Button {
-                        label: "Play".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Play)),
-                    },
-                    Button {
-                        label: "Pause".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Pause)),
-                    },
-                    Button {
-                        label: "Next".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Next)),
-                    },
-                    Button {
-                        label: "Seek…".to_string(),
-                        kind: ButtonKind::SeekEditor,
-                    },
-                    Button {
-                        label: "Fail".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Fail)),
-                    },
-                    Button {
-                        label: "Recover".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Recover)),
-                    },
-                    Button {
-                        label: "Slow".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Slow)),
-                    },
-                    Button {
-                        label: "Normal".to_string(),
-                        kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Normal)),
-                    },
-                ],
-            },
+            Self::now_playing_group(),
+            Self::video_group(),
+            Self::test_provider_group(),
         ]
+    }
+
+    fn now_playing_group() -> Group {
+        Group {
+            title: "Now Playing".to_string(),
+            buttons: vec![
+                Button {
+                    label: "Start".to_string(),
+                    kind: ButtonKind::Live(LiveCommand::Start),
+                },
+                Button {
+                    label: "Stop".to_string(),
+                    kind: ButtonKind::Live(LiveCommand::Stop),
+                },
+                Button {
+                    label: "Status".to_string(),
+                    kind: ButtonKind::Live(LiveCommand::Status),
+                },
+                Button {
+                    label: "Refresh".to_string(),
+                    kind: ButtonKind::Live(LiveCommand::Refresh),
+                },
+                Button {
+                    label: "Snapshot".to_string(),
+                    kind: ButtonKind::NowPlaying,
+                },
+            ],
+        }
+    }
+
+    fn video_group() -> Group {
+        Group {
+            title: "Video".to_string(),
+            buttons: [
+                ("Play Bayer", VideoCommand::Play(VideoMode::Bayer)),
+                ("Play threshold", VideoCommand::Play(VideoMode::Threshold)),
+                ("Play blue noise", VideoCommand::Play(VideoMode::BlueNoise)),
+                ("Pause / Resume", VideoCommand::PauseResume),
+                ("Stop", VideoCommand::Stop),
+                ("Status", VideoCommand::Status),
+            ]
+            .into_iter()
+            .map(|(label, command)| Button {
+                label: label.to_string(),
+                kind: ButtonKind::Video(command),
+            })
+            .collect(),
+        }
+    }
+
+    fn test_provider_group() -> Group {
+        Group {
+            title: "Test provider".to_string(),
+            buttons: vec![
+                Button {
+                    label: "Play".to_string(),
+                    kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Play)),
+                },
+                Button {
+                    label: "Pause".to_string(),
+                    kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Pause)),
+                },
+                Button {
+                    label: "Next".to_string(),
+                    kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Next)),
+                },
+                Button {
+                    label: "Seek…".to_string(),
+                    kind: ButtonKind::SeekEditor,
+                },
+                Button {
+                    label: "Fail".to_string(),
+                    kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Fail)),
+                },
+                Button {
+                    label: "Recover".to_string(),
+                    kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Recover)),
+                },
+                Button {
+                    label: "Slow".to_string(),
+                    kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Slow)),
+                },
+                Button {
+                    label: "Normal".to_string(),
+                    kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Normal)),
+                },
+            ],
+        }
     }
 }

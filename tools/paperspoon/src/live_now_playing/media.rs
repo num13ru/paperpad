@@ -94,57 +94,14 @@ pub(super) fn media_loop(
         if shared.cancel.load(Ordering::Relaxed) {
             return;
         }
-        let now = Instant::now();
-        let mut state = shared.state.lock().expect("Now Playing state");
-        let (sample, error) = match result {
-            Ok(sample) => (sample, None),
-            Err(error) => (state.playback.stale(now), Some(error)),
-        };
-        let delay = match sample {
-            Playback::Playing(_) | Playback::Seeking(_) => PLAYING_POLL,
-            Playback::Paused(_) => PAUSED_POLL,
-            _ => inactive_delay,
-        };
-        if matches!(
-            sample,
-            Playback::Unavailable | Playback::Stopped | Playback::Stale(_)
-        ) {
-            inactive_delay = (inactive_delay + PLAYING_POLL).min(MAX_INACTIVE_POLL);
-        } else {
-            inactive_delay = PAUSED_POLL;
-        }
-        let changed = state.set_playback(sample, now);
-        let observed = observe_command
-            .as_ref()
-            .filter(|pending| !pending.is_expired_at(now) && pending.matches(&state.playback, now));
-        let error_changed = state.error != error;
-        state.error = error.clone();
-        if changed {
-            shared.changed.notify_all();
-        }
-        drop(state);
-        shared.log(&format!(
-            "nowplaying sample provider={} elapsed_us={} changed={} result={}",
-            provider.name(),
-            started.elapsed().as_micros(),
-            changed,
-            if error.is_some() { "error" } else { "ok" },
-        ));
-        if error_changed && let Some(error) = error {
-            operator_log::error!("Now Playing acquisition: {error}");
-        }
-        if let Some(pending) = observed {
-            let elapsed_us = pending.elapsed().as_micros();
-            observe_command = None;
-            shared.log(&format!(
-                "nowplaying state change after command elapsed_us={elapsed_us}"
-            ));
-        } else if observe_command
-            .as_ref()
-            .is_some_and(|pending| pending.is_expired_at(Instant::now()))
-        {
-            observe_command = None;
-        }
+        let delay = apply_sample(
+            shared,
+            provider.as_ref(),
+            &mut inactive_delay,
+            &mut observe_command,
+            started,
+            result,
+        );
 
         match receiver.recv_timeout(delay.saturating_sub(started.elapsed())) {
             Ok(_) if shared.cancel.load(Ordering::Relaxed) => return,
@@ -154,36 +111,19 @@ pub(super) fn media_loop(
                 track_id,
                 command,
             }) => {
-                let state = shared.state.lock().expect("Now Playing state");
-                if state.target_revision != target_revision
-                    || state.track_revision != track_revision
-                    || state
-                        .playback
-                        .controllable_track()
-                        .and_then(|track| track.id.as_deref())
-                        != Some(&track_id)
-                {
+                let Some(before) =
+                    current_playback(shared, target_revision, track_revision, &track_id)
+                else {
                     continue;
-                }
-                let before = state.playback.clone();
-                drop(state);
-                let started = Instant::now();
-                let result = provider.command(&track_id, command, &shared.cancel);
-                shared.log(&format!(
-                    "nowplaying command={command:?} elapsed_us={} result={}",
-                    started.elapsed().as_micros(),
-                    if result.is_ok() { "ok" } else { "error" },
-                ));
-                match result {
-                    Ok(()) if command != PlaybackCommand::RevealTrack => {
-                        observe_command = Some(CommandObservation::new(started, command, before));
-                    }
-                    Ok(()) => {}
-                    Err(error) => {
-                        operator_log::error!("Now Playing command failed: {error}");
-                        observe_command = None;
-                    }
                 };
+                run_command(
+                    shared,
+                    provider.as_mut(),
+                    &track_id,
+                    command,
+                    before,
+                    &mut observe_command,
+                );
             }
             Ok(MediaWork::Fake(change)) => {
                 if let Err(error) = provider.simulate(change, Instant::now()) {
@@ -199,6 +139,109 @@ pub(super) fn media_loop(
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
     }
+}
+
+fn current_playback(
+    shared: &Shared,
+    target_revision: u64,
+    track_revision: u64,
+    track_id: &str,
+) -> Option<Playback> {
+    let state = shared.state.lock().expect("Now Playing state");
+    if state.target_revision != target_revision || state.track_revision != track_revision {
+        return None;
+    }
+    let track = state.playback.controllable_track()?;
+    (track.id.as_deref() == Some(track_id)).then(|| state.playback.clone())
+}
+
+fn run_command(
+    shared: &Shared,
+    provider: &mut dyn MediaProvider,
+    track_id: &str,
+    command: PlaybackCommand,
+    before: Playback,
+    pending: &mut Option<CommandObservation>,
+) {
+    let started = Instant::now();
+    let result = provider.command(track_id, command, &shared.cancel);
+    shared.log(&format!(
+        "nowplaying command={command:?} elapsed_us={} result={}",
+        started.elapsed().as_micros(),
+        if result.is_ok() { "ok" } else { "error" },
+    ));
+    match result {
+        Ok(()) if command != PlaybackCommand::RevealTrack => {
+            *pending = Some(CommandObservation::new(started, command, before));
+        }
+        Ok(()) => {}
+        Err(error) => {
+            operator_log::error!("Now Playing command failed: {error}");
+            *pending = None;
+        }
+    }
+}
+
+fn apply_sample(
+    shared: &Shared,
+    provider: &dyn MediaProvider,
+    inactive_delay: &mut Duration,
+    observe_command: &mut Option<CommandObservation>,
+    started: Instant,
+    result: Result<Playback, String>,
+) -> Duration {
+    let now = Instant::now();
+    let mut state = shared.state.lock().expect("Now Playing state");
+    let (sample, error) = match result {
+        Ok(sample) => (sample, None),
+        Err(error) => (state.playback.stale(now), Some(error)),
+    };
+    let delay = match sample {
+        Playback::Playing(_) | Playback::Seeking(_) => PLAYING_POLL,
+        Playback::Paused(_) => PAUSED_POLL,
+        _ => *inactive_delay,
+    };
+    if matches!(
+        sample,
+        Playback::Unavailable | Playback::Stopped | Playback::Stale(_)
+    ) {
+        *inactive_delay = (*inactive_delay + PLAYING_POLL).min(MAX_INACTIVE_POLL);
+    } else {
+        *inactive_delay = PAUSED_POLL;
+    }
+    let changed = state.set_playback(sample, now);
+    let observed = observe_command
+        .as_ref()
+        .filter(|pending| !pending.is_expired_at(now) && pending.matches(&state.playback, now));
+    let error_changed = state.error != error;
+    state.error = error.clone();
+    if changed {
+        shared.changed.notify_all();
+    }
+    drop(state);
+    shared.log(&format!(
+        "nowplaying sample provider={} elapsed_us={} changed={} result={}",
+        provider.name(),
+        started.elapsed().as_micros(),
+        changed,
+        if error.is_some() { "error" } else { "ok" },
+    ));
+    if error_changed && let Some(error) = error {
+        operator_log::error!("Now Playing acquisition: {error}");
+    }
+    if let Some(pending) = observed {
+        let elapsed_us = pending.elapsed().as_micros();
+        *observe_command = None;
+        shared.log(&format!(
+            "nowplaying state change after command elapsed_us={elapsed_us}"
+        ));
+    } else if observe_command
+        .as_ref()
+        .is_some_and(|pending| pending.is_expired_at(Instant::now()))
+    {
+        *observe_command = None;
+    }
+    delay
 }
 
 pub(super) fn artwork_loop(shared: &Shared, mut provider: Box<dyn MediaProvider>) {

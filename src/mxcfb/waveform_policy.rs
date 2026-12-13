@@ -99,16 +99,7 @@ fn plan_region(
 
     // Even unchanged gray pixels inside an update rectangle can be altered by DU
     // or A2. Check the entire rectangle, including pixels between changed glyphs.
-    let mut incompatible = None;
-    for y in dirty.y..dirty.y + dirty.height {
-        let before = Pixels::row(previous, y);
-        let after = Pixels::row(Some(frame), y);
-        for x in dirty.x..dirty.x + dirty.width {
-            if !supports(fast, before.at(x)) || !supports(fast, after.at(x)) {
-                include(&mut incompatible, x, y);
-            }
-        }
-    }
+    let incompatible = incompatible_bounds(previous, frame, fast, dirty);
     let Some(incompatible) = incompatible else {
         updates.push(RemoteUpdate {
             region: dirty,
@@ -135,6 +126,25 @@ fn plan_region(
             waveform: MxcfbWaveform::Gc16,
         });
     }
+}
+
+fn incompatible_bounds(
+    previous: Option<RemoteFrame<'_>>,
+    frame: RemoteFrame<'_>,
+    fast: MxcfbWaveform,
+    dirty: ScreenRect,
+) -> Option<ScreenRect> {
+    let mut incompatible = None;
+    for y in dirty.y..dirty.y + dirty.height {
+        let before = Pixels::row(previous, y);
+        let after = Pixels::row(Some(frame), y);
+        for x in dirty.x..dirty.x + dirty.width {
+            if !supports(fast, before.at(x)) || !supports(fast, after.at(x)) {
+                include(&mut incompatible, x, y);
+            }
+        }
+    }
+    incompatible
 }
 
 fn split_around(region: ScreenRect, inner: ScreenRect) -> Option<[ScreenRect; 2]> {

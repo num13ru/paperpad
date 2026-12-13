@@ -69,45 +69,20 @@ pub(crate) fn parse_options(args: &[String]) -> Result<Options, String> {
     let positional = args.iter().skip(1);
     for arg in positional {
         match arg.as_str() {
-            "--compression=raw" => compression = HostCompression::Raw,
-            "--compression=auto" => compression = HostCompression::Auto,
-            "--compression=zstd" => compression = HostCompression::Zstd,
-            value if value.starts_with("--compression=") => {
-                return Err("--compression requires raw, auto, or zstd".into());
-            }
             "--no-forward-url" => {
                 forward_url = false;
             }
             "--now-playing-fake" => live_provider = ProviderKind::Fake,
-            value if value.starts_with("--now-playing-progress-ms=") => {
-                let interval = value["--now-playing-progress-ms=".len()..]
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|interval| matches!(interval, 100 | 250 | 500 | 1000 | 2000))
-                    .ok_or("--now-playing-progress-ms expects 100, 250, 500, 1000, or 2000")?;
-                progress_interval = Duration::from_millis(interval);
-            }
-            value if value.starts_with("--latency-log=") => {
-                if let Some(path) = value.strip_prefix("--latency-log=")
-                    && !path.is_empty()
-                {
-                    latency_log_path = path.to_string();
-                }
-            }
             value if value.starts_with("--video-") => video.set_option(value)?,
-            value if value.starts_with("--") => return Err(format!("unknown option {value}")),
+            value if value.starts_with("--") => parse_setting(
+                value,
+                &mut compression,
+                &mut progress_interval,
+                &mut latency_log_path,
+            )?,
             _ => {
                 // Positional: try port first, then log file.
-                if port == DEFAULT_PORT
-                    && let Ok(parsed) = arg.parse()
-                {
-                    port = parsed;
-                    continue;
-                }
-                if log_path == DEFAULT_LOG_FILE {
-                    log_path = arg.clone();
-                    continue;
-                }
+                set_positional(arg, &mut port, &mut log_path);
             }
         }
     }
@@ -121,4 +96,53 @@ pub(crate) fn parse_options(args: &[String]) -> Result<Options, String> {
         compression,
         video,
     })
+}
+
+fn parse_setting(
+    value: &str,
+    compression: &mut HostCompression,
+    progress_interval: &mut Duration,
+    latency_log_path: &mut String,
+) -> Result<(), String> {
+    match value.split_once('=') {
+        Some(("--compression", mode)) => *compression = parse_compression(mode)?,
+        Some(("--now-playing-progress-ms", ms)) => {
+            *progress_interval = parse_progress_interval(ms)?
+        }
+        Some(("--latency-log", path)) => {
+            if !path.is_empty() {
+                path.clone_into(latency_log_path);
+            }
+        }
+        _ => return Err(format!("unknown option {value}")),
+    }
+    Ok(())
+}
+
+fn set_positional(arg: &str, port: &mut u16, log_path: &mut String) {
+    if *port == DEFAULT_PORT
+        && let Ok(parsed) = arg.parse()
+    {
+        *port = parsed;
+    } else if log_path == DEFAULT_LOG_FILE {
+        arg.clone_into(log_path);
+    }
+}
+
+fn parse_compression(value: &str) -> Result<HostCompression, String> {
+    match value {
+        "raw" => Ok(HostCompression::Raw),
+        "auto" => Ok(HostCompression::Auto),
+        "zstd" => Ok(HostCompression::Zstd),
+        _ => Err("--compression requires raw, auto, or zstd".into()),
+    }
+}
+
+fn parse_progress_interval(value: &str) -> Result<Duration, String> {
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|interval| matches!(interval, 100 | 250 | 500 | 1000 | 2000))
+        .map(Duration::from_millis)
+        .ok_or_else(|| "--now-playing-progress-ms expects 100, 250, 500, 1000, or 2000".into())
 }

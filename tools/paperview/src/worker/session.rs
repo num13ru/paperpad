@@ -25,23 +25,15 @@ pub(super) fn run_worker(
     active_epoch: Arc<AtomicU64>,
 ) {
     let mut next_epoch = 1_u64;
-    'worker: loop {
+    loop {
         active_epoch.store(0, Ordering::Release);
         if stop.is_requested() || !publisher.publish_status(ConnectionStatus::Connecting) {
             break;
         }
-        let (mut stream, encodings) = match connect_session(
-            &config.host,
-            config.port,
-            config.viewport_width,
-            config.viewport_height,
-            config.connect_timeout,
-            config.write_timeout,
-            config.transport,
-        ) {
-            Ok(stream) => stream,
+        let session = match open_session(&config) {
+            Ok(session) => session,
             Err(error) => {
-                if !publisher.publish_status(ConnectionStatus::Error(error.to_string()))
+                if !publisher.publish_status(ConnectionStatus::Error(error))
                     || stop.wait(config.reconnect_delay)
                 {
                     break;
@@ -49,100 +41,21 @@ pub(super) fn run_worker(
                 continue;
             }
         };
-        if let Err(error) = stream.set_read_timeout(Some(config.read_timeout)) {
-            if !publisher.publish_status(ConnectionStatus::Error(format!(
-                "could not set PaperSpoon read timeout: {error}"
-            ))) || stop.wait(config.reconnect_delay)
-            {
-                break;
-            }
-            continue;
-        }
-        if config.transport_diagnostics {
-            eprintln!(
-                "PaperView PPFB{} encodings={encodings:?}",
-                if encodings.is_some() {
-                    " v3"
-                } else {
-                    " v2 Raw"
-                }
-            );
-        }
-        let mut diagnostics = ReceiveDiagnostics::new();
         let epoch = next_epoch;
         next_epoch = next_epoch.checked_add(1).unwrap_or(1);
         active_epoch.store(epoch, Ordering::Release);
         if !publisher.publish_status(ConnectionStatus::Connected) {
             break;
         }
-
-        let mut decoder = v3::FrameDecoder::default();
-        let viewport = v3::Viewport {
-            width: config.viewport_width,
-            height: config.viewport_height,
-            formats: V2PixelFormats::MONO1.with(V2PixelFormat::Gray8),
-        };
-        let mut reader = StopAwareReader {
-            stream: &mut stream,
-            stop: &stop,
-        };
-        loop {
-            if let Err(error) =
-                send_pending_pointers(reader.stream, &pointer_receiver, epoch, encodings.is_some())
-            {
-                if !publisher.publish_status(ConnectionStatus::Error(format!(
-                    "could not send PPFB pointer: {error}"
-                ))) {
-                    break 'worker;
-                }
-                break;
-            }
-            let frame = match encodings {
-                Some(encodings) => {
-                    read_next_v3_frame(&mut reader, &mut decoder, viewport, encodings)
-                }
-                None => read_next_frame(&mut reader, config.viewport_width, config.viewport_height),
-            };
-            match frame {
-                Ok(Some(frame)) => {
-                    if config.transport_diagnostics {
-                        diagnostics.record(&frame);
-                    }
-                    if !publisher.publish_frame(frame) {
-                        break 'worker;
-                    }
-                }
-                Ok(None) => {
-                    if !publisher.publish_status(ConnectionStatus::Disconnected) {
-                        break 'worker;
-                    }
-                    break;
-                }
-                Err(FrameReadError::Io {
-                    phase: ReadPhase::Header,
-                    received: 0,
-                    source,
-                }) if matches!(
-                    source.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-                {
-                    if stop.is_requested() {
-                        break 'worker;
-                    }
-                }
-                Err(FrameReadError::Io { source, .. })
-                    if stop.is_requested() && source.kind() == io::ErrorKind::ConnectionAborted =>
-                {
-                    break 'worker;
-                }
-                Err(error) => {
-                    if !publisher.publish_status(ConnectionStatus::Error(error.to_string())) {
-                        break 'worker;
-                    }
-                    break;
-                }
-            }
+        if !receive_session(
+            &config,
+            &stop,
+            &publisher,
+            &pointer_receiver,
+            epoch,
+            session,
+        ) {
+            break;
         }
         active_epoch.store(0, Ordering::Release);
         if stop.is_requested() || stop.wait(config.reconnect_delay) {
@@ -151,6 +64,134 @@ pub(super) fn run_worker(
     }
     active_epoch.store(0, Ordering::Release);
     let _ = publisher.publish_status(ConnectionStatus::Stopped);
+}
+
+fn receive_session(
+    config: &WorkerConfig,
+    stop: &StopSignal,
+    publisher: &Publisher,
+    pointer_receiver: &Receiver<PointerCommand>,
+    epoch: u64,
+    (mut stream, encodings): (TcpStream, Option<v3::Encodings>),
+) -> bool {
+    let mut diagnostics = ReceiveDiagnostics::new();
+    let mut decoder = v3::FrameDecoder::default();
+    let viewport = v3::Viewport {
+        width: config.viewport_width,
+        height: config.viewport_height,
+        formats: V2PixelFormats::MONO1.with(V2PixelFormat::Gray8),
+    };
+    let mut reader = StopAwareReader {
+        stream: &mut stream,
+        stop,
+    };
+    loop {
+        if let Err(error) =
+            send_pending_pointers(reader.stream, pointer_receiver, epoch, encodings.is_some())
+        {
+            return publisher.publish_status(ConnectionStatus::Error(format!(
+                "could not send PPFB pointer: {error}"
+            )));
+        }
+        let frame = match encodings {
+            Some(encodings) => read_next_v3_frame(&mut reader, &mut decoder, viewport, encodings),
+            None => read_next_frame(&mut reader, viewport.width, viewport.height),
+        };
+        match publish_result(
+            frame,
+            publisher,
+            stop,
+            config.transport_diagnostics,
+            &mut diagnostics,
+        ) {
+            Next::Stop => return false,
+            Next::Reconnect => return true,
+            Next::Read => {}
+        }
+    }
+}
+
+fn open_session(config: &WorkerConfig) -> Result<(TcpStream, Option<v3::Encodings>), String> {
+    let (stream, encodings) = connect_session(
+        &config.host,
+        config.port,
+        config.viewport_width,
+        config.viewport_height,
+        config.connect_timeout,
+        config.write_timeout,
+        config.transport,
+    )
+    .map_err(|error| error.to_string())?;
+    stream
+        .set_read_timeout(Some(config.read_timeout))
+        .map_err(|error| format!("could not set PaperSpoon read timeout: {error}"))?;
+    if config.transport_diagnostics {
+        eprintln!(
+            "PaperView PPFB{} encodings={encodings:?}",
+            if encodings.is_some() {
+                " v3"
+            } else {
+                " v2 Raw"
+            }
+        );
+    }
+    Ok((stream, encodings))
+}
+
+enum Next {
+    Read,
+    Reconnect,
+    Stop,
+}
+
+fn publish_result(
+    frame: Result<Option<ReceivedFrame>, FrameReadError>,
+    publisher: &Publisher,
+    stop: &StopSignal,
+    trace: bool,
+    diagnostics: &mut ReceiveDiagnostics,
+) -> Next {
+    match frame {
+        Ok(Some(frame)) => {
+            if trace {
+                diagnostics.record(&frame);
+            }
+            if !publisher.publish_frame(frame) {
+                return Next::Stop;
+            }
+        }
+        Ok(None) => {
+            if !publisher.publish_status(ConnectionStatus::Disconnected) {
+                return Next::Stop;
+            }
+            return Next::Reconnect;
+        }
+        Err(FrameReadError::Io {
+            phase: ReadPhase::Header,
+            received: 0,
+            source,
+        }) if matches!(
+            source.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        ) =>
+        {
+            if stop.is_requested() {
+                return Next::Stop;
+            }
+        }
+        Err(FrameReadError::Io { source, .. })
+            if stop.is_requested() && source.kind() == io::ErrorKind::ConnectionAborted =>
+        {
+            return Next::Stop;
+        }
+        Err(error) => {
+            if !publisher.publish_status(ConnectionStatus::Error(error.to_string())) {
+                return Next::Stop;
+            }
+            return Next::Reconnect;
+        }
+    }
+    Next::Read
 }
 
 struct ReceiveDiagnostics {

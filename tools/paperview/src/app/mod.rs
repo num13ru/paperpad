@@ -346,39 +346,7 @@ impl PreviewApp {
                 self.viewport
                     .center(source_width, source_height, target_width, target_height)
             }
-            KeyCode::ArrowLeft => self.viewport.pan_by(
-                -PAN_STEP_SOURCE_PIXELS,
-                0,
-                source_width,
-                source_height,
-                target_width,
-                target_height,
-            ),
-            KeyCode::ArrowRight => self.viewport.pan_by(
-                PAN_STEP_SOURCE_PIXELS,
-                0,
-                source_width,
-                source_height,
-                target_width,
-                target_height,
-            ),
-            KeyCode::ArrowUp => self.viewport.pan_by(
-                0,
-                -PAN_STEP_SOURCE_PIXELS,
-                source_width,
-                source_height,
-                target_width,
-                target_height,
-            ),
-            KeyCode::ArrowDown => self.viewport.pan_by(
-                0,
-                PAN_STEP_SOURCE_PIXELS,
-                source_width,
-                source_height,
-                target_width,
-                target_height,
-            ),
-            _ => false,
+            _ => self.pan_with_key(key),
         };
         if changed {
             self.cancel_pointer();
@@ -387,6 +355,19 @@ impl PreviewApp {
                 window.request_redraw();
             }
         }
+    }
+
+    fn pan_with_key(&mut self, key: KeyCode) -> bool {
+        let step = PAN_STEP_SOURCE_PIXELS;
+        let (dx, dy) = match key {
+            KeyCode::ArrowLeft => (-step, 0),
+            KeyCode::ArrowRight => (step, 0),
+            KeyCode::ArrowUp => (0, -step),
+            KeyCode::ArrowDown => (0, step),
+            _ => return false,
+        };
+        let (sw, sh, tw, th) = self.view_geometry();
+        self.viewport.pan_by(dx, dy, sw, sh, tw, th)
     }
 
     fn save_source_frame(&self) {

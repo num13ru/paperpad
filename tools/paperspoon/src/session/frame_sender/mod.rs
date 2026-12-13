@@ -163,51 +163,10 @@ impl FrameSender {
         let Some((connection, encodings)) = transport else {
             return Ok(None);
         };
-        if !state
-            .encoding_session
-            .as_ref()
-            .is_some_and(|current| current.matches(&connection))
-        {
-            state.encoding_session = Some(connection.clone());
-            state.encoder = None;
-            state.compression_scratch.clear();
-            if encodings.is_some_and(|encodings| encodings.supports(v3::Encoding::Zstd)) {
-                match ZstdEncoder::new(1) {
-                    Ok(encoder) => state.encoder = Some(encoder),
-                    Err(error) => operator_log::error!(
-                        "PPFB v3 Zstandard unavailable for this connection, using Raw: {error}"
-                    ),
-                }
-            }
-        }
+        prepare_encoder(state, &connection, encodings);
         if encodings.is_some() {
             encoded[4] = v3::VERSION;
-            if let Some(encoder) = &mut state.encoder {
-                let pixels_start = paper_protocol::V2_HEADER_LEN + v3::RAW_PREFIX_LEN;
-                let raw_len = encoded.len() - pixels_start;
-                match encoder.encode_if_smaller(
-                    &encoded[pixels_start..],
-                    v3::RAW_PREFIX_LEN,
-                    v3::ZSTD_PREFIX_LEN,
-                    &mut state.compression_scratch,
-                ) {
-                    Ok(Some(compressed)) => {
-                        let payload_len = v3::ZSTD_PREFIX_LEN + compressed.len();
-                        encoded[8..12].copy_from_slice(&(payload_len as u32).to_be_bytes());
-                        encoded[paper_protocol::V2_HEADER_LEN + 13] = v3::Encoding::Zstd as u8;
-                        encoded.truncate(pixels_start);
-                        encoded.extend_from_slice(&(raw_len as u32).to_be_bytes());
-                        encoded.extend_from_slice(compressed);
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        operator_log::error!(
-                            "PPFB v3 Zstandard compression failed, using Raw for this connection: {error}"
-                        );
-                        state.encoder = None;
-                    }
-                }
-            }
+            compress_frame(state, &mut encoded);
         }
         let encode_elapsed = encode_started.elapsed();
         let encoded_len = encoded.len();
@@ -483,6 +442,59 @@ impl FrameSender {
             retained: was_retained,
             frame,
         }))
+    }
+}
+
+fn prepare_encoder(
+    state: &mut FrameSenderState,
+    connection: &ConnectionToken,
+    encodings: Option<v3::Encodings>,
+) {
+    if !state
+        .encoding_session
+        .as_ref()
+        .is_some_and(|current| current.matches(connection))
+    {
+        state.encoding_session = Some(connection.clone());
+        state.encoder = None;
+        state.compression_scratch.clear();
+        if encodings.is_some_and(|encodings| encodings.supports(v3::Encoding::Zstd)) {
+            match ZstdEncoder::new(1) {
+                Ok(encoder) => state.encoder = Some(encoder),
+                Err(error) => operator_log::error!(
+                    "PPFB v3 Zstandard unavailable for this connection, using Raw: {error}"
+                ),
+            }
+        }
+    }
+}
+
+fn compress_frame(state: &mut FrameSenderState, encoded: &mut Vec<u8>) {
+    if let Some(encoder) = &mut state.encoder {
+        let pixels_start = paper_protocol::V2_HEADER_LEN + v3::RAW_PREFIX_LEN;
+        let raw_len = encoded.len() - pixels_start;
+        match encoder.encode_if_smaller(
+            &encoded[pixels_start..],
+            v3::RAW_PREFIX_LEN,
+            v3::ZSTD_PREFIX_LEN,
+            &mut state.compression_scratch,
+        ) {
+            Ok(Some(compressed)) => {
+                let payload_len = v3::ZSTD_PREFIX_LEN + compressed.len();
+                encoded[8..12].copy_from_slice(&(payload_len as u32).to_be_bytes());
+                encoded[paper_protocol::V2_HEADER_LEN + 13] = v3::Encoding::Zstd as u8;
+                encoded.truncate(pixels_start);
+                encoded.extend_from_slice(&(raw_len as u32).to_be_bytes());
+                encoded.extend_from_slice(compressed);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                operator_log::error!(
+                    "PPFB v3 Zstandard compression failed, using Raw for this connection: {error}"
+                );
+                state.encoder = None;
+            }
+        }
     }
 }
 

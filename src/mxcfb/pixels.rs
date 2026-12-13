@@ -85,33 +85,7 @@ pub(super) fn blit_remote(
         "remote viewport overlaps PaperPad system UI"
     );
 
-    let visible_right = spec
-        .xoffset
-        .checked_add(spec.visible_width)
-        .context("framebuffer horizontal bounds overflow")?;
-    let visible_bottom = spec
-        .yoffset
-        .checked_add(spec.visible_height)
-        .context("framebuffer vertical bounds overflow")?;
-    ensure!(
-        visible_right <= spec.virtual_width && visible_bottom <= spec.virtual_height,
-        "visible framebuffer lies outside virtual dimensions"
-    );
-
-    let virtual_width = usize::try_from(spec.virtual_width)?;
-    let virtual_height = usize::try_from(spec.virtual_height)?;
-    ensure!(
-        spec.line_length >= virtual_width,
-        "8-bit framebuffer row is shorter than virtual width"
-    );
-    let virtual_bytes = spec
-        .line_length
-        .checked_mul(virtual_height)
-        .context("framebuffer byte length overflow")?;
-    ensure!(
-        virtual_bytes <= spec.memory_len,
-        "virtual framebuffer exceeds reported memory length"
-    );
+    validate_virtual_bounds(spec)?;
 
     let first_x = usize::try_from(spec.xoffset)?
         .checked_add(usize::from(region.x))
@@ -151,6 +125,36 @@ pub(super) fn blit_remote(
         }
     }
     Ok(region)
+}
+
+fn validate_virtual_bounds(spec: FramebufferSpec) -> Result<()> {
+    let visible_right = spec
+        .xoffset
+        .checked_add(spec.visible_width)
+        .context("framebuffer horizontal bounds overflow")?;
+    let visible_bottom = spec
+        .yoffset
+        .checked_add(spec.visible_height)
+        .context("framebuffer vertical bounds overflow")?;
+    ensure!(
+        visible_right <= spec.virtual_width && visible_bottom <= spec.virtual_height,
+        "visible framebuffer lies outside virtual dimensions"
+    );
+    let virtual_width = usize::try_from(spec.virtual_width)?;
+    let virtual_height = usize::try_from(spec.virtual_height)?;
+    ensure!(
+        spec.line_length >= virtual_width,
+        "8-bit framebuffer row is shorter than virtual width"
+    );
+    let virtual_bytes = spec
+        .line_length
+        .checked_mul(virtual_height)
+        .context("framebuffer byte length overflow")?;
+    ensure!(
+        virtual_bytes <= spec.memory_len,
+        "virtual framebuffer exceeds reported memory length"
+    );
+    Ok(())
 }
 
 /// Fully prepared native rows. Only `rows()` exposes byte ranges for the

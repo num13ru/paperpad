@@ -207,11 +207,11 @@ impl TuiApp {
             }
             ButtonKind::JpegEditor => supports(PixelFormat::Gray8),
             ButtonKind::NowPlaying => cfg!(target_os = "macos") && supports(PixelFormat::Gray8),
-            ButtonKind::Live(LiveCommand::Fake(_)) => self.context.fake_provider_enabled,
-            ButtonKind::Live(_) => true,
+            ButtonKind::Live(LiveCommand::Fake(_)) | ButtonKind::SeekEditor => {
+                self.context.fake_provider_enabled
+            }
             ButtonKind::Video(VideoCommand::Play(_)) => supports(PixelFormat::Mono1),
-            ButtonKind::Video(_) => true,
-            ButtonKind::SeekEditor => self.context.fake_provider_enabled,
+            ButtonKind::Live(_) | ButtonKind::Video(_) => true,
         }
     }
 
@@ -355,41 +355,42 @@ impl TuiApp {
         self.drag_anchor = None;
     }
 
+    fn send_diagnostic(&self, pattern: crate::operator::DiagnosticPattern) -> Option<Effect> {
+        let (width, height) = match self.frame_dimensions() {
+            Some((w, h)) => (w, h),
+            None => {
+                return Some(Effect::Error(
+                    "No active viewport; cannot send a dimension-dependent frame".to_string(),
+                ));
+            }
+        };
+        match DiagnosticFrame::new(pattern, width, height) {
+            Ok(frame) => Some(Effect::Command(OperatorCommand::Frame(frame))),
+            Err(error) => Some(Effect::Error(error)),
+        }
+    }
+    fn send_application(&self) -> Option<Effect> {
+        let (width, height) = match self.frame_dimensions() {
+            Some((w, h)) => (w, h),
+            None => {
+                return Some(Effect::Error(
+                    "No active viewport; cannot send the application frame".to_string(),
+                ));
+            }
+        };
+        match OperatorCommand::application_frame(width, height) {
+            Ok(command) => Some(Effect::Command(command)),
+            Err(error) => Some(Effect::Error(error)),
+        }
+    }
     fn dispatch(&mut self, kind: ButtonKind) -> Option<Effect> {
         match kind {
             ButtonKind::Viewport => {
                 self.open_editor(EditorKind::Viewport);
                 Some(Effect::Status("Viewport: WIDTHxHEIGHT or Auto".into()))
             }
-            ButtonKind::Diagnostic(pattern) => {
-                let (width, height) = match self.frame_dimensions() {
-                    Some((w, h)) => (w, h),
-                    None => {
-                        return Some(Effect::Error(
-                            "No active viewport; cannot send a dimension-dependent frame"
-                                .to_string(),
-                        ));
-                    }
-                };
-                match DiagnosticFrame::new(pattern, width, height) {
-                    Ok(frame) => Some(Effect::Command(OperatorCommand::Frame(frame))),
-                    Err(error) => Some(Effect::Error(error)),
-                }
-            }
-            ButtonKind::Application => {
-                let (width, height) = match self.frame_dimensions() {
-                    Some((w, h)) => (w, h),
-                    None => {
-                        return Some(Effect::Error(
-                            "No active viewport; cannot send the application frame".to_string(),
-                        ));
-                    }
-                };
-                match OperatorCommand::application_frame(width, height) {
-                    Ok(command) => Some(Effect::Command(command)),
-                    Err(error) => Some(Effect::Error(error)),
-                }
-            }
+            ButtonKind::Diagnostic(pattern) => self.send_diagnostic(pattern),
+            ButtonKind::Application => self.send_application(),
             ButtonKind::GrayEditor => {
                 self.open_editor(EditorKind::GrayValue);
                 Some(Effect::Status(
@@ -447,8 +448,16 @@ impl TuiApp {
                 self.finish_log_selection();
                 self.log_selection = None;
             }
+            TuiKey::Enter => return self.activate(),
             TuiKey::TabForward => self.next_focus(true),
             TuiKey::TabBackward => self.next_focus(false),
+            _ => self.navigate_key(key),
+        }
+        None
+    }
+
+    fn navigate_key(&mut self, key: TuiKey) {
+        match key {
             TuiKey::Left if self.focus == Focus::Log => {
                 self.log_column = self.log_column.saturating_sub(8);
             }
@@ -462,10 +471,8 @@ impl TuiApp {
             TuiKey::Home => self.log_home(),
             TuiKey::End => self.log_end(),
             TuiKey::FollowToggle => self.toggle_follow(),
-            TuiKey::Enter => return self.activate(),
             _ => {}
         }
-        None
     }
 
     // ---- views ----

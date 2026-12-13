@@ -121,8 +121,12 @@ fn read_v2_message<R: Read>(reader: &mut R) -> io::Result<InboundMessage> {
         reader.read_exact(&mut encoded[header_len..])?;
     }
 
+    decode_inbound(&encoded)
+}
+
+fn decode_inbound(encoded: &[u8]) -> io::Result<InboundMessage> {
     let V2DecodeResult::Complete { message, consumed } =
-        decode_v2_message(&encoded).map_err(invalid_data)?
+        decode_v2_message(encoded).map_err(invalid_data)?
     else {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,

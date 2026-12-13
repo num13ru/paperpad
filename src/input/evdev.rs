@@ -147,6 +147,10 @@ impl TypeBDecoder {
             return self.lose_sync();
         }
 
+        self.decode_event(event_type, code, value)
+    }
+
+    fn decode_event(&mut self, event_type: u16, code: u16, value: i32) -> Option<DecodedInput> {
         match (event_type, code) {
             (EV_SYN, SYN_REPORT) => self.finish_report(),
             (EV_ABS, ABS_MT_SLOT) => self.select_slot(value),
