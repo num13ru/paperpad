@@ -49,12 +49,16 @@ pub(super) struct PreviewApp {
 impl PreviewApp {
     pub(super) fn new(options: &Options, network_proxy: EventLoopProxy<UserEvent>) -> Self {
         Self {
-            network_config: WorkerConfig::new(
-                options.host.clone(),
-                options.port,
-                options.viewport_width,
-                options.viewport_height,
-            ),
+            network_config: WorkerConfig {
+                transport: options.transport,
+                transport_diagnostics: options.transport_diagnostics,
+                ..WorkerConfig::new(
+                    options.host.clone(),
+                    options.port,
+                    options.viewport_width,
+                    options.viewport_height,
+                )
+            },
             network_proxy,
             network_worker: None,
             network_state: NetworkState::new(options.target_label()),

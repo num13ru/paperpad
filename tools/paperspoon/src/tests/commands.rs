@@ -19,21 +19,22 @@ fn operator_restores_application_and_reports_only_successful_frame_changes() {
         log_path_string.clone(),
     ));
     let (application_viewport_tx, viewport_rx) = mpsc::channel();
-    let operator = Operator {
+    let mut operator = Operator {
         frame_sender,
-        live,
+        live: Arc::clone(&live),
+        video: crate::video::Video::new(Default::default()),
         application_ui: ApplicationUi::default(),
         application_viewport_tx,
         log_path: log_path_string,
     };
-    let dispatch = |command| operator.dispatch(command, Some(&target));
+    let mut dispatch = |command| operator.dispatch(command, Some(&target));
 
     dispatch(OperatorCommand::LiveNowPlaying(LiveCommand::Start)).unwrap();
-    assert!(operator.live.status().starts_with("Now Playing active"));
+    assert!(live.status().starts_with("Now Playing active"));
     assert_eq!(viewport_rx.try_recv(), Err(mpsc::TryRecvError::Empty));
 
     dispatch(OperatorCommand::LiveNowPlaying(LiveCommand::Stop)).unwrap();
-    assert_eq!(operator.live.status(), "Now Playing stopped");
+    assert_eq!(live.status(), "Now Playing stopped");
     assert_eq!(viewport_rx.try_recv(), Ok(Some((128, 128))));
 
     dispatch(OperatorCommand::application_frame(128, 128).unwrap()).unwrap();
@@ -44,7 +45,7 @@ fn operator_restores_application_and_reports_only_successful_frame_changes() {
     dispatch(OperatorCommand::LiveNowPlaying(LiveCommand::Start)).unwrap();
     let white = diagnostic(DiagnosticPattern::White, 129, 128);
     dispatch(OperatorCommand::Frame(white)).unwrap();
-    assert_eq!(operator.live.status(), "Now Playing stopped");
+    assert_eq!(live.status(), "Now Playing stopped");
     assert_eq!(viewport_rx.try_recv(), Ok(None));
     assert_eq!(viewport_rx.try_recv(), Err(mpsc::TryRecvError::Empty));
 

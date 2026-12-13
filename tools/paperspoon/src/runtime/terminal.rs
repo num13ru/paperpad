@@ -29,6 +29,7 @@ use crate::options::Options;
 use crate::session::frame_sender::FrameSender;
 use crate::session::server::{CurrentConnection, FrameTarget, SharedStatus};
 use crate::session::{discovery, latency};
+use crate::video::Video;
 
 /// Bounded operator command queue between the UI and the command worker.
 pub(crate) const COMMAND_QUEUE_CAPACITY: usize = 8;
@@ -254,8 +255,7 @@ fn run_tui_event_loop(
                         }
                     },
                     TuiEffect::Command(command)
-                        if !matches!(command, OperatorCommand::LiveNowPlaying(_))
-                            && visible_target.is_none() =>
+                        if command.requires_target() && visible_target.is_none() =>
                     {
                         Some("No negotiated PaperPad connection".into())
                     }
@@ -387,9 +387,10 @@ pub(crate) fn run(opts: Options) -> io::Result<()> {
     ));
 
     let (application_viewport_tx, application_viewport_rx) = mpsc::channel();
-    let operator = Operator {
+    let mut operator = Operator {
         frame_sender: frame_sender.clone(),
         live: Arc::clone(&live),
+        video: Video::new(opts.video.clone()),
         application_ui: paperspoon::application_ui::ApplicationUi::default(),
         application_viewport_tx,
         log_path: opts.log_path.clone(),
@@ -400,10 +401,14 @@ pub(crate) fn run(opts: Options) -> io::Result<()> {
     let command_worker = std::thread::Builder::new()
         .name("paperspoon-commands".to_string())
         .spawn(move || {
-            for QueuedCommand { command, target } in command_rx {
-                if command_status.stopping() {
-                    break;
-                }
+            while !command_status.stopping() {
+                operator.poll_video();
+                let QueuedCommand { command, target } =
+                    match command_rx.recv_timeout(Duration::from_millis(50)) {
+                        Ok(command) if !command_status.stopping() => command,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Ok(_) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
                 let outcome = operator.dispatch(command, target.as_ref());
                 if outcome_tx.send(outcome).is_err() {
                     break;

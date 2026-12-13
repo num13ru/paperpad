@@ -13,3 +13,6 @@
 
 # Device run artifacts may contain sensitive data; keep the entire tree local.
 /artifacts/
+
+# Local video fixture.
+/assets/badapple360p.mp4

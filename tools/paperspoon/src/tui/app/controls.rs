@@ -1,7 +1,7 @@
 //! Operator button definitions and their grouping in the console.
 
 use crate::now_playing_provider::FakeChange;
-use crate::operator::{DiagnosticPattern, LiveCommand};
+use crate::operator::{DiagnosticPattern, LiveCommand, VideoCommand, VideoMode};
 
 use super::TuiApp;
 
@@ -16,6 +16,7 @@ pub enum ButtonKind {
     JpegEditor,
     NowPlaying,
     Live(LiveCommand),
+    Video(VideoCommand),
     SeekEditor,
 }
 
@@ -124,6 +125,23 @@ impl TuiApp {
                         kind: ButtonKind::NowPlaying,
                     },
                 ],
+            },
+            Group {
+                title: "Video".to_string(),
+                buttons: [
+                    ("Play Bayer", VideoCommand::Play(VideoMode::Bayer)),
+                    ("Play threshold", VideoCommand::Play(VideoMode::Threshold)),
+                    ("Play blue noise", VideoCommand::Play(VideoMode::BlueNoise)),
+                    ("Pause / Resume", VideoCommand::PauseResume),
+                    ("Stop", VideoCommand::Stop),
+                    ("Status", VideoCommand::Status),
+                ]
+                .into_iter()
+                .map(|(label, command)| Button {
+                    label: label.to_string(),
+                    kind: ButtonKind::Video(command),
+                })
+                .collect(),
             },
             Group {
                 title: "Test provider".to_string(),

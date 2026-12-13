@@ -59,6 +59,20 @@ Apple Music is the default **Now Playing** provider and requires macOS.
 Select **Now Playing → Start** to begin live updates. Launch with
 `--now-playing-fake` to use the simulated provider and enable its test controls.
 
+### Play Bad Apple
+
+Put the 480 × 360 clip at `assets/badapple360p.mp4`, or pass
+`--video-path=/path/to/clip.mp4`. Start PaperSpoon from the repository root
+with FFmpeg on `PATH`. The Nix development shell includes FFmpeg.
+
+Connect PaperView or PaperPad, then select **Video → Play Bayer**,
+**Play blue noise**, or **Play threshold**. Playback targets 8 FPS by default.
+**Pause / Resume**, **Stop**, and **Status** are in the same group. Pass `--video-full-width`
+to enlarge the picture or `--video-rotate=90` to turn it clockwise.
+For Kindle testing, launch
+**PaperPad → Run Paperpad A2 (experimental)**. See the
+[video preview workflow](docs/paperview-development-workflow.md#video-playback).
+
 ### Install or update the Kindle extension
 
 Stop PaperPad with its on-screen **Exit** button before connecting the Kindle

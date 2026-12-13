@@ -396,13 +396,30 @@ impl FrameSender {
         if !state.live_active || cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return Ok(None);
         }
-        let sent = self.send_locked(
-            &mut state,
-            PixelFormat::Gray8,
-            Some(target),
-            |id| encode_v2_frame(id, frame).map_err(|error| error.to_string()),
-            None,
-        )?;
+        self.send_transient_locked(&mut state, PixelFormat::Gray8, target, |id| {
+            encode_v2_frame(id, frame).map_err(|error| error.to_string())
+        })
+    }
+
+    pub(crate) fn send_video_frame(
+        &self,
+        frame: &Mono1Frame,
+        target: &FrameTarget,
+    ) -> Result<Option<SentFrame>, String> {
+        let mut state = self.state.lock().expect("frame sender lock");
+        self.send_transient_locked(&mut state, PixelFormat::Mono1, target, |id| {
+            encode_v2_frame(id, frame).map_err(|error| error.to_string())
+        })
+    }
+
+    fn send_transient_locked(
+        &self,
+        state: &mut FrameSenderState,
+        format: PixelFormat,
+        target: &FrameTarget,
+        encode: impl FnOnce(u64) -> Result<Vec<u8>, String>,
+    ) -> Result<Option<SentFrame>, String> {
+        let sent = self.send_locked(state, format, Some(target), encode, None)?;
         if sent.is_some() {
             state.authoritative = None;
             state.last_application_frame = None;
