@@ -8,7 +8,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     mbx = {
-      url = "github:jdx/mr-boxington/v1.31.0";
+      url = "github:jdx/mr-boxington/v1.32.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
