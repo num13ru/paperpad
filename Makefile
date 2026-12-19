@@ -58,6 +58,10 @@ check: check-menu check-toolchain
 	python3 scripts/test-analyze-latency.py
 	bash scripts/test-deploy-kindle-mtp.sh
 
+.PHONY: quality
+quality:
+	rustquty --verbose qa
+
 check-menu:
 	sh scripts/check-menu.sh "$(MENU_JSON)"
 

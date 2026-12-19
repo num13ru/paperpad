@@ -193,6 +193,16 @@ impl Default for FakeMusic {
 }
 
 impl FakeMusic {
+    fn check_track(&self, track_id: &str, cancel: &AtomicBool) -> Result<(), String> {
+        if self.slow {
+            fake_delay(cancel, Duration::from_millis(800))?;
+        }
+        if self.failed || Self::IDS[self.index] != track_id {
+            return Err("simulated player or track changed".into());
+        }
+        Ok(())
+    }
+
     const IDS: [&str; 3] = ["first", "second", "stream"];
 
     pub fn change(&mut self, change: FakeChange, now: Instant) {
@@ -277,12 +287,7 @@ impl MediaProvider for FakeMusic {
         command: PlaybackCommand,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        if self.slow {
-            fake_delay(cancel, Duration::from_millis(800))?;
-        }
-        if self.failed || Self::IDS[self.index] != track_id {
-            return Err("simulated player or track changed".into());
-        }
+        self.check_track(track_id, cancel)?;
         let now = Instant::now();
         match command {
             PlaybackCommand::RevealTrack => {}

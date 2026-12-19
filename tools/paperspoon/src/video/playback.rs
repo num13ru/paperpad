@@ -152,6 +152,18 @@ struct Frames {
 }
 
 impl Frames {
+    fn wait_for_end(&self, elapsed: Duration, fps: u8) -> bool {
+        if self.decoder.is_some() {
+            return false;
+        }
+        let deadline = frame_deadline(self.count, fps);
+        if elapsed >= deadline {
+            return true;
+        }
+        thread::sleep(TICK.min(deadline - elapsed));
+        false
+    }
+
     fn read(&mut self, timeout: Duration) -> Result<Option<Frame>, String> {
         let Some(decoder) = &self.decoder else {
             return Ok(None);
@@ -282,6 +294,41 @@ impl Playback {
         report
     }
 
+    fn next_tick(
+        &self,
+        frames: &mut Frames,
+        pending: &mut Option<Frame>,
+        audio: &mut Option<Box<dyn AudioClock>>,
+    ) -> Result<Tick, String> {
+        loop {
+            let sample = self.clock.sample_with_audio(audio)?;
+            if matches!(sample, Time::Stopped(_)) {
+                return Ok(Tick::End("stopped"));
+            }
+            if !self
+                .sender
+                .frame_target(PixelFormat::Mono1)
+                .is_ok_and(|current| self.target.is_same(&current))
+            {
+                return Ok(Tick::End("ended after connection or viewport changed"));
+            }
+            if matches!(sample, Time::Paused(_)) {
+                thread::sleep(TICK);
+                continue;
+            }
+            if pending.is_none() && frames.decoder.is_some() {
+                *pending = frames.read(TICK)?;
+                if pending.is_some() {
+                    if frames.count == 1 {
+                        self.clock.start();
+                    }
+                    continue;
+                }
+            }
+            return Ok(Tick::Present(sample.elapsed()));
+        }
+    }
+
     fn present(
         &self,
         frames: &mut Frames,
@@ -292,69 +339,68 @@ impl Playback {
         let mut pending = None;
         let mut next_summary = SUMMARY_INTERVAL;
         loop {
-            let sample = self.clock.sample_with_audio(audio)?;
-            if matches!(sample, Time::Stopped(_)) {
-                return Ok("stopped");
-            }
-            if !self
-                .sender
-                .frame_target(PixelFormat::Mono1)
-                .is_ok_and(|current| self.target.is_same(&current))
-            {
-                return Ok("ended after connection or viewport changed");
-            }
-            if matches!(sample, Time::Paused(_)) {
-                thread::sleep(TICK);
-                continue;
-            }
-            if pending.is_none() && frames.decoder.is_some() {
-                pending = frames.read(TICK)?;
-                if pending.is_some() {
-                    if frames.count == 1 {
-                        self.clock.start();
-                    }
-                    continue;
-                }
-            }
-            let elapsed = sample.elapsed();
+            let elapsed = match self.next_tick(frames, &mut pending, audio)? {
+                Tick::End(reason) => return Ok(reason),
+                Tick::Present(elapsed) => elapsed,
+            };
             if elapsed >= next_summary {
                 record(&stats.summary(elapsed, self.fps, frames.count, pending.is_some()));
                 next_summary = elapsed + SUMMARY_INTERVAL;
             }
-            let slot = frame_slot(elapsed, self.fps);
-            match pending.take() {
-                // Skip obsolete slots before composition or encoding. The next
-                // scheduled frame still uses its original absolute deadline.
-                Some(frame) if frame.index < slot => {}
-                Some(frame) if frame.index == slot => {
-                    let picture = self.picture.compose(&frame.pixels, self.conversion)?;
-                    match self.clock.sample_with_audio(audio)? {
-                        Time::Playing(now) if frame_slot(now, self.fps) == slot => {}
-                        Time::Playing(_) => continue,
-                        _ => {
-                            pending = Some(frame);
-                            continue;
-                        }
-                    }
-                    let Some(sent) = self.sender.send_video_frame(&picture, &self.target)? else {
-                        return Ok("ended after disconnect");
-                    };
-                    stats.sent(sent);
+            let Some(frame) = pending.take() else {
+                if frames.wait_for_end(elapsed, self.fps) {
+                    return Ok("finished");
                 }
-                Some(frame) => {
-                    pending = Some(frame);
-                    thread::sleep(TICK.min(frame_deadline(slot + 1, self.fps) - elapsed));
-                }
-                None if frames.decoder.is_none() => {
-                    if elapsed >= frame_deadline(frames.count, self.fps) {
-                        return Ok("finished");
-                    }
-                    thread::sleep(TICK.min(frame_deadline(frames.count, self.fps) - elapsed));
-                }
-                None => {}
+                continue;
+            };
+            match self.present_frame(frame, elapsed, audio)? {
+                Presentation::Sent(sent) => stats.sent(sent),
+                Presentation::Deferred(frame) => pending = Some(frame),
+                Presentation::Skipped => {}
+                Presentation::Disconnected => return Ok("ended after disconnect"),
             }
         }
     }
+    fn present_frame(
+        &self,
+        frame: Frame,
+        elapsed: Duration,
+        audio: &mut Option<Box<dyn AudioClock>>,
+    ) -> Result<Presentation, String> {
+        // Drop obsolete frames without shifting subsequent deadlines.
+        let slot = frame_slot(elapsed, self.fps);
+        if frame.index < slot {
+            return Ok(Presentation::Skipped);
+        }
+        if frame.index > slot {
+            thread::sleep(TICK.min(frame_deadline(slot + 1, self.fps) - elapsed));
+            return Ok(Presentation::Deferred(frame));
+        }
+        let picture = self.picture.compose(&frame.pixels, self.conversion)?;
+        match self.clock.sample_with_audio(audio)? {
+            Time::Playing(now) if frame_slot(now, self.fps) == slot => {}
+            Time::Playing(_) => return Ok(Presentation::Skipped),
+            _ => return Ok(Presentation::Deferred(frame)),
+        }
+        Ok(
+            match self.sender.send_video_frame(&picture, &self.target)? {
+                Some(sent) => Presentation::Sent(sent),
+                None => Presentation::Disconnected,
+            },
+        )
+    }
+}
+
+enum Presentation {
+    Sent(SentFrame),
+    Deferred(Frame),
+    Skipped,
+    Disconnected,
+}
+
+enum Tick {
+    End(&'static str),
+    Present(Duration),
 }
 
 fn frame_slot(position: Duration, fps: u8) -> u64 {
@@ -368,6 +414,18 @@ fn frame_deadline(index: u64, fps: u8) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoder_eof_keeps_last_frame_until_its_deadline() {
+        let frames = Frames {
+            decoder: None,
+            count: 3,
+        };
+        let deadline = frame_deadline(3, 30);
+        assert!(!frames.wait_for_end(deadline - Duration::from_nanos(1), 30));
+        assert!(frames.wait_for_end(deadline, 30));
+        assert!(frames.wait_for_end(deadline + Duration::from_secs(1), 30));
+    }
 
     #[test]
     fn audio_drives_video_slots_through_pause_and_audio_end() {
@@ -428,9 +486,8 @@ mod tests {
         ));
         timeline.toggle_pause(start + Duration::from_secs(4));
         timeline.stop(start + Duration::from_secs(5));
-        assert!(
-            matches!(timeline.sample(start + Duration::from_secs(9)), Time::Stopped(elapsed) if elapsed == Duration::from_secs(1))
-        );
+        let stopped = timeline.sample(start + Duration::from_secs(9));
+        assert!(matches!(stopped, Time::Stopped(elapsed) if elapsed == Duration::from_secs(1)));
     }
 
     #[test]

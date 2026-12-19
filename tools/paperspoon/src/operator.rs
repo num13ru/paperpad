@@ -133,16 +133,7 @@ impl DiagnosticFrame {
 
         match self.pixel_format() {
             PixelFormat::Mono1 => {
-                let stride = mono1_stride(self.width);
-                let mut pixels = vec![0_u8; pixel_bytes];
-                for y in 0..self.height {
-                    for x in 0..self.width {
-                        if self.pattern.is_black(x, y, self.width, self.height) {
-                            let byte = usize::from(y) * stride + usize::from(x / 8);
-                            pixels[byte] |= 0x80 >> (x % 8);
-                        }
-                    }
-                }
+                let pixels = self.mono_pixels(pixel_bytes);
                 let frame = Mono1Frame::new(self.width, self.height, pixels)
                     .map_err(|error| format!("failed to build diagnostic frame: {error}"))?;
                 encode_v2_frame(frame_id, &frame)
@@ -161,6 +152,20 @@ impl DiagnosticFrame {
                     .map_err(|error| format!("failed to encode diagnostic frame: {error}"))
             }
         }
+    }
+
+    fn mono_pixels(self, pixel_bytes: usize) -> Vec<u8> {
+        let stride = mono1_stride(self.width);
+        let mut pixels = vec![0_u8; pixel_bytes];
+        for y in 0..self.height {
+            for x in 0..self.width {
+                if self.pattern.is_black(x, y, self.width, self.height) {
+                    let byte = usize::from(y) * stride + usize::from(x / 8);
+                    pixels[byte] |= 0x80 >> (x % 8);
+                }
+            }
+        }
+        pixels
     }
 }
 

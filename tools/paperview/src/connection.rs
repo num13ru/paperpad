@@ -124,54 +124,7 @@ pub(crate) fn connect_session(
     )?;
 
     let formats = V2PixelFormats::MONO1.with(V2PixelFormat::Gray8);
-    let started = Instant::now();
-    let addresses = (host, port)
-        .to_socket_addrs()
-        .map_err(|source| ConnectionError::Resolve {
-            host: host.to_string(),
-            port,
-            source,
-        })?;
-    let mut resolved_any = false;
-    let mut last_error = None;
-    let mut connected = None;
-    for address in addresses {
-        resolved_any = true;
-        let Some(remaining) = connect_timeout
-            .checked_sub(started.elapsed())
-            .filter(|remaining| !remaining.is_zero())
-        else {
-            last_error = Some(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "overall connection deadline elapsed",
-            ));
-            break;
-        };
-        match TcpStream::connect_timeout(&address, remaining) {
-            Ok(stream) => {
-                connected = Some((address, stream));
-                break;
-            }
-            Err(error) => last_error = Some(error),
-        }
-    }
-
-    if !resolved_any {
-        return Err(ConnectionError::NoAddresses {
-            host: host.to_string(),
-            port,
-        });
-    }
-    let (address, stream) = connected.ok_or_else(|| ConnectionError::Connect {
-        host: host.to_string(),
-        port,
-        source: last_error.unwrap_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotConnected,
-                "no connection attempt succeeded",
-            )
-        }),
-    })?;
+    let (address, stream) = connect_addresses(host, port, connect_timeout)?;
     let mut stream = configure_stream(stream, write_timeout)?;
     if mode == v3::ClientMode::Legacy {
         let encoded = V2Hello::with_pixel_formats(viewport_width, viewport_height, formats)
@@ -208,6 +161,49 @@ pub(crate) fn connect_session(
             configure_stream(stream, write_timeout)
         },
     )
+}
+
+fn connect_addresses(
+    host: &str,
+    port: u16,
+    connect_timeout: Duration,
+) -> Result<(std::net::SocketAddr, TcpStream), ConnectionError> {
+    let started = Instant::now();
+    let addresses = (host, port)
+        .to_socket_addrs()
+        .map_err(|source| ConnectionError::Resolve {
+            host: host.to_string(),
+            port,
+            source,
+        })?;
+    let mut last_error = None;
+    for address in addresses {
+        let Some(remaining) = connect_timeout
+            .checked_sub(started.elapsed())
+            .filter(|remaining| !remaining.is_zero())
+        else {
+            last_error = Some(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "overall connection deadline elapsed",
+            ));
+            break;
+        };
+        match TcpStream::connect_timeout(&address, remaining) {
+            Ok(stream) => return Ok((address, stream)),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(match last_error {
+        Some(source) => ConnectionError::Connect {
+            host: host.to_string(),
+            port,
+            source,
+        },
+        None => ConnectionError::NoAddresses {
+            host: host.to_string(),
+            port,
+        },
+    })
 }
 
 fn configure_stream(

@@ -355,7 +355,6 @@ impl Paperspoon {
 
         // Reconnector: wake on EOF, clear slot, retry connect until success,
         // install fresh socket + reader, then wait for the next EOF.
-        let worker_connection = Arc::clone(&connection);
         let stopping = Arc::new(StopSignal::default());
         let writer = spawn_writer(
             Arc::clone(&connection),
@@ -363,70 +362,18 @@ impl Paperspoon {
             Arc::clone(&stopping),
             runtime_wake.clone(),
         );
-        let worker_stopping = Arc::clone(&stopping);
-        let worker_frames = frames.clone();
-        let worker_wake_tx = wake_tx.clone();
-        let worker_remote_viewport = Arc::clone(&remote_viewport);
-        let worker_runtime_wake = runtime_wake.clone();
-        let reconnector = std::thread::spawn(move || {
-            let mut active_reader = Some(reader_handle);
-            'reconnector: loop {
-                if wake_rx.recv().is_err() {
-                    break;
-                }
-                if let Some(reader) = active_reader.take() {
-                    let _ = reader.join();
-                }
-                let disconnected = worker_connection
-                    .lock()
-                    .expect("shared stream lock")
-                    .disconnect();
-                if disconnected {
-                    worker_runtime_wake.notify();
-                }
-                if worker_stopping.is_requested() {
-                    break;
-                }
-                loop {
-                    if worker_stopping.is_requested() {
-                        break 'reconnector;
-                    }
-                    let viewport = *worker_remote_viewport.lock().expect("remote viewport lock");
-                    let session = connect_stream(addr).and_then(|stream| {
-                        negotiate(stream, addr, viewport, pixel_formats, transport)
-                    });
-                    match session {
-                        Ok((new_stream, encodings)) => {
-                            let fresh_reader = new_stream.try_clone().expect("fresh clone");
-                            {
-                                let mut guard =
-                                    worker_connection.lock().expect("shared stream lock");
-                                if worker_stopping.is_requested() {
-                                    let _ = new_stream.shutdown(Shutdown::Both);
-                                    break 'reconnector;
-                                }
-                                guard.reconnect(new_stream, encodings.is_some());
-                            }
-                            worker_runtime_wake.notify();
-                            active_reader = Some(spawn_reader(
-                                fresh_reader,
-                                worker_frames.clone(),
-                                worker_wake_tx.clone(),
-                                pixel_formats,
-                                encodings,
-                            ));
-                            break;
-                        }
-                        Err(error) => {
-                            eprintln!("PaperSpoon reconnect: {error:#}");
-                            if !worker_stopping.wait_retry(STARTUP_RETRY_INTERVAL) {
-                                break 'reconnector;
-                            }
-                        }
-                    }
-                }
-            }
-        });
+        let worker = Reconnector {
+            addr,
+            pixel_formats,
+            transport,
+            runtime_wake,
+            stopping: Arc::clone(&stopping),
+            connection: Arc::clone(&connection),
+            frames: frames.clone(),
+            wake: wake_tx.clone(),
+            viewport: Arc::clone(&remote_viewport),
+        };
+        let reconnector = std::thread::spawn(move || worker.run(wake_rx, reader_handle));
 
         Ok(Self {
             connection,
@@ -460,37 +407,10 @@ impl Paperspoon {
         match update {
             StartupUpdate::Connected {
                 addr,
-                mut stream,
+                stream,
                 encodings,
             } => {
-                let remote_viewport = *self.remote_viewport.lock().expect("remote viewport lock");
-                if self.transport == v3::ClientMode::Legacy
-                    && let Err(error) =
-                        write_hello(&mut stream, remote_viewport, self.pixel_formats)
-                {
-                    self.startup_rx.take();
-                    eprintln!("transport error at startup: {error:#}");
-                    return;
-                }
-                match Self::from_negotiated_stream(
-                    addr,
-                    stream,
-                    self.frames.clone(),
-                    remote_viewport,
-                    self.pixel_formats,
-                    self.transport,
-                    encodings,
-                ) {
-                    Ok(paperspoon) => {
-                        self.startup_rx.take();
-                        *self = paperspoon;
-                        eprintln!("transport: connected to PaperSpoon");
-                    }
-                    Err(error) => {
-                        self.startup_rx.take();
-                        eprintln!("transport error at startup: {error:#}");
-                    }
-                }
+                self.accept_startup(addr, stream, encodings);
             }
             StartupUpdate::Failed { error, retry_after } => {
                 if let Some(delay) = retry_after {
@@ -504,5 +424,116 @@ impl Paperspoon {
                 }
             }
         }
+    }
+
+    fn accept_startup(
+        &mut self,
+        addr: SocketAddr,
+        mut stream: TcpStream,
+        encodings: Option<v3::Encodings>,
+    ) {
+        let remote_viewport = *self.remote_viewport.lock().expect("remote viewport lock");
+        if self.transport == v3::ClientMode::Legacy
+            && let Err(error) = write_hello(&mut stream, remote_viewport, self.pixel_formats)
+        {
+            self.startup_rx.take();
+            eprintln!("transport error at startup: {error:#}");
+            return;
+        }
+        match Self::from_negotiated_stream(
+            addr,
+            stream,
+            self.frames.clone(),
+            remote_viewport,
+            self.pixel_formats,
+            self.transport,
+            encodings,
+        ) {
+            Ok(paperspoon) => {
+                self.startup_rx.take();
+                *self = paperspoon;
+                eprintln!("transport: connected to PaperSpoon");
+            }
+            Err(error) => {
+                self.startup_rx.take();
+                eprintln!("transport error at startup: {error:#}");
+            }
+        }
+    }
+}
+
+struct Reconnector {
+    addr: SocketAddr,
+    pixel_formats: V2PixelFormats,
+    transport: v3::ClientMode,
+    runtime_wake: RuntimeWake,
+    stopping: Arc<StopSignal>,
+    connection: Arc<Mutex<ConnectionState>>,
+    frames: FrameMailbox,
+    wake: mpsc::Sender<()>,
+    viewport: Arc<Mutex<(u16, u16)>>,
+}
+
+impl Reconnector {
+    fn run(self, events: mpsc::Receiver<()>, mut reader: std::thread::JoinHandle<()>) {
+        while events.recv().is_ok() {
+            let _ = reader.join();
+            let disconnected = self
+                .connection
+                .lock()
+                .expect("shared stream lock")
+                .disconnect();
+            if disconnected {
+                self.runtime_wake.notify();
+            }
+            let Some(next) = self.retry() else { break };
+            reader = next;
+        }
+    }
+
+    fn retry(&self) -> Option<std::thread::JoinHandle<()>> {
+        while !self.stopping.is_requested() {
+            let viewport = *self.viewport.lock().expect("remote viewport lock");
+            let session = connect_stream(self.addr)
+                .and_then(|stream| {
+                    negotiate(
+                        stream,
+                        self.addr,
+                        viewport,
+                        self.pixel_formats,
+                        self.transport,
+                    )
+                })
+                .and_then(|(stream, encodings)| {
+                    let reader = stream.try_clone()?;
+                    Ok((stream, reader, encodings))
+                });
+            match session {
+                Ok((stream, reader, encodings)) => {
+                    let mut guard = self.connection.lock().expect("shared stream lock");
+                    if self.stopping.is_requested() {
+                        let _ = stream.shutdown(Shutdown::Both);
+                        return None;
+                    }
+                    guard.reconnect(stream, encodings.is_some());
+                    drop(guard);
+                    self.runtime_wake.notify();
+                    return Some(spawn_reader(
+                        reader,
+                        self.frames.clone(),
+                        self.wake.clone(),
+                        self.pixel_formats,
+                        encodings,
+                    ));
+                }
+                Err(error) => {
+                    eprintln!("PaperSpoon reconnect: {error:#}");
+                    if !self.stopping.wait_retry(STARTUP_RETRY_INTERVAL) {
+                        break;
+                    }
+                }
+            }
+        }
+        None
     }
 }

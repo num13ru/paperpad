@@ -1,3 +1,9 @@
+[scan]
+exclude = ["tmp/**"]
+
+[output]
+max-diagnostics = 10
+
 [gate.size]
 max-lines-per-file = 600
 max-code-lines-per-file = 500

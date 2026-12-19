@@ -65,77 +65,70 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Par
     let mut arguments = arguments.into_iter();
     let _program_name = arguments.next();
     let mut options = Options::default();
-    let mut host_seen = false;
-    let mut port_seen = false;
-    let mut viewport_seen = false;
-    let mut save_dir_seen = false;
-    let mut interactive_seen = false;
-    let mut transport_seen = false;
+    let mut seen = std::collections::HashSet::new();
 
     while let Some(argument) = arguments.next() {
         let argument = argument
             .into_string()
             .map_err(|_| "command-line arguments must be valid Unicode".to_string())?;
+        if !seen.insert(argument.clone()) {
+            return Err(format!("{argument} may only be specified once"));
+        }
         match argument.as_str() {
             "-h" | "--help" => return Ok(ParseOutcome::Help),
-            "--host" => {
-                reject_duplicate(&mut host_seen, "--host")?;
-                let host = next_value(&mut arguments, "--host")?;
-                if host.trim().is_empty() {
-                    return Err("--host must not be empty or whitespace".to_string());
-                }
-                options.host = host;
-            }
-            "--port" => {
-                reject_duplicate(&mut port_seen, "--port")?;
-                let port = next_value(&mut arguments, "--port")?;
-                options.port = parse_port(&port)?;
-            }
-            "--viewport" => {
-                reject_duplicate(&mut viewport_seen, "--viewport")?;
-                let viewport = next_value(&mut arguments, "--viewport")?;
-                let (width, height) = parse_viewport(&viewport)?;
-                options.viewport_width = width;
-                options.viewport_height = height;
-            }
+            "--transport-diagnostics" => options.transport_diagnostics = true,
+            "--interactive" => options.interactive = true,
             "--save-dir" => {
-                reject_duplicate(&mut save_dir_seen, "--save-dir")?;
-                let directory = next_os_value(&mut arguments, "--save-dir")?;
-                if directory.is_empty() {
-                    return Err("--save-dir must not be empty".to_string());
-                }
-                options.save_dir = Some(PathBuf::from(directory));
+                options.save_dir = Some(parse_save_dir(next_os_value(&mut arguments, &argument)?)?);
             }
-            "--transport-diagnostics" => {
-                reject_duplicate(
-                    &mut options.transport_diagnostics,
-                    "--transport-diagnostics",
+            "--host" | "--port" | "--viewport" | "--transport" => {
+                parse_value(
+                    &mut options,
+                    &argument,
+                    next_value(&mut arguments, &argument)?,
                 )?;
-            }
-            "--transport" => {
-                reject_duplicate(&mut transport_seen, "--transport")?;
-                let value = next_value(&mut arguments, "--transport")?;
-                options.transport = value
-                    .parse()
-                    .map_err(|error: std::io::Error| format!("--transport: {error}"))?;
-            }
-            "--interactive" => {
-                reject_duplicate(&mut interactive_seen, "--interactive")?;
-                options.interactive = true;
             }
             _ => return Err(format!("unexpected argument {argument:?}")),
         }
     }
-
     Ok(ParseOutcome::Run(options))
 }
 
-fn reject_duplicate(seen: &mut bool, option: &str) -> Result<(), String> {
-    if *seen {
-        return Err(format!("{option} may only be specified once"));
+fn parse_value(options: &mut Options, argument: &str, value: String) -> Result<(), String> {
+    match argument {
+        "--host" => {
+            options.host = parse_host(value)?;
+        }
+        "--port" => {
+            options.port = parse_port(&value)?;
+        }
+        "--viewport" => {
+            let (width, height) = parse_viewport(&value)?;
+            options.viewport_width = width;
+            options.viewport_height = height;
+        }
+        "--transport" => {
+            options.transport = value
+                .parse()
+                .map_err(|error: std::io::Error| format!("--transport: {error}"))?;
+        }
+        _ => return Err(format!("unexpected argument {argument:?}")),
     }
-    *seen = true;
     Ok(())
+}
+
+fn parse_host(host: String) -> Result<String, String> {
+    if host.trim().is_empty() {
+        return Err("--host must not be empty or whitespace".to_string());
+    }
+    Ok(host)
+}
+
+fn parse_save_dir(directory: OsString) -> Result<PathBuf, String> {
+    if directory.is_empty() {
+        return Err("--save-dir must not be empty".to_string());
+    }
+    Ok(PathBuf::from(directory))
 }
 
 fn next_os_value(

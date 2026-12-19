@@ -49,33 +49,7 @@ impl Decoder {
         if !metadata.is_file() {
             return Err(format!("Video path is not a file: {}", path.display()));
         }
-        let transform = match rotation {
-            Rotation::None => "",
-            Rotation::Clockwise90 => "transpose=clock,",
-            Rotation::HalfTurn => "hflip,vflip,",
-            Rotation::Clockwise270 => "transpose=cclock,",
-        };
-        let mut child = Command::new(executable)
-            .args(["-nostdin", "-loglevel", "error", "-xerror", "-i"])
-            .arg(path)
-            .args(["-map", "0:v:0", "-an", "-sn", "-dn", "-vf"])
-            .arg(format!("fps={fps},{transform}scale={w}:{h},format=gray"))
-            .args([
-                "-threads:v",
-                "1",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "gray",
-                "pipe:1",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| {
-                format!("Cannot start FFmpeg (install ffmpeg and put it on PATH): {error}")
-            })?;
+        let mut child = spawn_ffmpeg(executable, path, fps, w, h, rotation)?;
 
         let mut stdout = child.stdout.take().expect("piped FFmpeg stdout");
         let mut stderr = child.stderr.take().expect("piped FFmpeg stderr");
@@ -151,6 +125,43 @@ impl Decoder {
         let stderr = String::from_utf8_lossy(&stderr);
         Err(format!("FFmpeg exited with {status}: {}", stderr.trim()))
     }
+}
+
+fn spawn_ffmpeg(
+    executable: &Path,
+    path: &Path,
+    fps: u8,
+    w: u16,
+    h: u16,
+    rotation: Rotation,
+) -> Result<Child, String> {
+    let transform = match rotation {
+        Rotation::None => "",
+        Rotation::Clockwise90 => "transpose=clock,",
+        Rotation::HalfTurn => "hflip,vflip,",
+        Rotation::Clockwise270 => "transpose=cclock,",
+    };
+    Command::new(executable)
+        .args(["-nostdin", "-loglevel", "error", "-xerror", "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-an", "-sn", "-dn", "-vf"])
+        .arg(format!("fps={fps},{transform}scale={w}:{h},format=gray"))
+        .args([
+            "-threads:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| {
+            format!("Cannot start FFmpeg (install ffmpeg and put it on PATH): {error}")
+        })
 }
 
 impl Drop for Decoder {

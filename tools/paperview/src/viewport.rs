@@ -309,26 +309,14 @@ pub fn map_target_to_source(
     let source_height_u32 = u32::from(source_height);
 
     let (source_x, source_y) = match state.mode() {
-        ViewMode::Fit => {
-            let rect = fit_rect(
-                source_width_u32,
-                source_height_u32,
-                target_width,
-                target_height,
-            )?;
-            let relative_x = target_x.checked_sub(rect.x).filter(|x| *x < rect.width)?;
-            let relative_y = target_y.checked_sub(rect.y).filter(|y| *y < rect.height)?;
-            (
-                u32::try_from(
-                    u64::from(relative_x) * u64::from(source_width) / u64::from(rect.width),
-                )
-                .ok()?,
-                u32::try_from(
-                    u64::from(relative_y) * u64::from(source_height) / u64::from(rect.height),
-                )
-                .ok()?,
-            )
-        }
+        ViewMode::Fit => map_fit(
+            source_width_u32,
+            source_height_u32,
+            target_width,
+            target_height,
+            target_x,
+            target_y,
+        )?,
         ViewMode::Zoom(zoom) => {
             let rect = zoom_rect(
                 source_width_u32,
@@ -355,6 +343,25 @@ pub fn map_target_to_source(
         x: u16::try_from(source_x).ok()?,
         y: u16::try_from(source_y).ok()?,
     })
+}
+
+fn map_fit(
+    source_width: u32,
+    source_height: u32,
+    target_width: u32,
+    target_height: u32,
+    target_x: u32,
+    target_y: u32,
+) -> Option<(u32, u32)> {
+    let rect = fit_rect(source_width, source_height, target_width, target_height)?;
+    let relative_x = target_x.checked_sub(rect.x).filter(|x| *x < rect.width)?;
+    let relative_y = target_y.checked_sub(rect.y).filter(|y| *y < rect.height)?;
+    Some((
+        u32::try_from(u64::from(relative_x) * u64::from(source_width) / u64::from(rect.width))
+            .ok()?,
+        u32::try_from(u64::from(relative_y) * u64::from(source_height) / u64::from(rect.height))
+            .ok()?,
+    ))
 }
 
 pub fn render_view(

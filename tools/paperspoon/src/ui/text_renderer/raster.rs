@@ -104,16 +104,12 @@ fn intersect_canvas(
     }))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn composite_coverage(
     pixels: &mut [u8],
     clip: ClippedRect,
-    horizontal_shift: i32,
-    vertical_shift: i32,
-    glyph_x: i32,
-    glyph_y: i32,
-    glyph_width: u32,
-    glyph_height: u32,
+    (horizontal_shift, vertical_shift): (i32, i32),
+    (glyph_x, glyph_y): (i32, i32),
+    (glyph_width, glyph_height): (u32, u32),
     coverage: u8,
 ) {
     for offset_y in 0..glyph_height {
@@ -206,17 +202,7 @@ impl TextRenderer {
             request.area.width,
             request.overflow,
         )?;
-        let measured_width = measurement.advance_millipixels as f64 / 1000.0;
-        let alignment_offset = match request.alignment {
-            HorizontalAlignment::Left => 0.0,
-            HorizontalAlignment::Center => (f64::from(request.area.width) - measured_width) / 2.0,
-            HorizontalAlignment::Right => f64::from(request.area.width) - measured_width,
-        };
-        let text_origin_x = request
-            .area
-            .x
-            .checked_add(alignment_offset.round() as i32)
-            .ok_or(TextError::CoordinateOverflow)?;
+        let text_origin_x = aligned_origin(request, &measurement)?;
 
         let Some(clip) = clip else {
             return Ok(RasterizedText {
@@ -237,6 +223,23 @@ impl TextRenderer {
             });
         }
 
+        let mask = self.render_mask(request, clip, text_origin_x, &measurement)?;
+        Ok(RasterizedText {
+            measurement,
+            text_origin_x,
+            baseline_y: request.baseline_y,
+            ink_bounds: ink_bounds(&mask),
+            mask,
+        })
+    }
+
+    fn render_mask(
+        &mut self,
+        request: TextRequest<'_>,
+        clip: ClippedRect,
+        text_origin_x: i32,
+        measurement: &TextMeasurement,
+    ) -> Result<CoverageMask, TextError> {
         let pixel_count = usize::from(clip.width)
             .checked_mul(usize::from(clip.height))
             .ok_or(TextError::AllocationOverflow)?;
@@ -270,32 +273,39 @@ impl TextRenderer {
                     composite_coverage(
                         &mut pixels,
                         clip,
-                        text_origin_x,
-                        vertical_shift,
-                        x,
-                        y,
-                        pixel_width,
-                        pixel_height,
+                        (text_origin_x, vertical_shift),
+                        (x, y),
+                        (pixel_width, pixel_height),
                         color.a(),
                     );
                 },
             );
         }
 
-        let mask = CoverageMask {
+        Ok(CoverageMask {
             origin_x: clip.x,
             origin_y: clip.y,
             width: clip.width,
             height: clip.height,
             pixels,
-        };
-        let ink_bounds = ink_bounds(&mask);
-        Ok(RasterizedText {
-            measurement,
-            text_origin_x,
-            baseline_y: request.baseline_y,
-            ink_bounds,
-            mask,
         })
     }
+}
+
+fn aligned_origin(
+    request: TextRequest<'_>,
+    measurement: &TextMeasurement,
+) -> Result<i32, TextError> {
+    let measured_width = measurement.advance_millipixels as f64 / 1000.0;
+    let alignment_offset = match request.alignment {
+        HorizontalAlignment::Left => 0.0,
+        HorizontalAlignment::Center => (f64::from(request.area.width) - measured_width) / 2.0,
+        HorizontalAlignment::Right => f64::from(request.area.width) - measured_width,
+    };
+    let text_origin_x = request
+        .area
+        .x
+        .checked_add(alignment_offset.round() as i32)
+        .ok_or(TextError::CoordinateOverflow)?;
+    Ok(text_origin_x)
 }

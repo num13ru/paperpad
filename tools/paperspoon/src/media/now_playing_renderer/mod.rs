@@ -82,6 +82,15 @@ pub struct NowPlayingRenderer {
     text: TextRenderer,
 }
 
+struct Line {
+    x: u16,
+    y: u16,
+    width: u16,
+    role: TextRole,
+    alignment: HorizontalAlignment,
+    luminance: u8,
+}
+
 impl NowPlayingRenderer {
     pub fn new() -> Result<Self, String> {
         Ok(Self {
@@ -140,133 +149,67 @@ impl NowPlayingRenderer {
         });
         canvas.outline_rect(artwork_x, artwork_y, artwork_side, artwork_side, BLACK);
         if !artwork_rendered {
-            self.draw_artwork_placeholder(
-                &mut canvas,
-                artwork_x,
-                artwork_y,
-                artwork_side,
-                width,
-                height,
-            )?;
+            self.draw_artwork_placeholder(&mut canvas, artwork_x, artwork_y, artwork_side)?;
         }
 
         let mut text_y = layout.text_start();
         let title = sanitize_single_line(&snapshot.title);
-        let Some(next_y) = self.draw_line(
-            &mut canvas,
-            margin,
-            text_y,
-            inner_width,
-            &title,
-            TextRole::NowPlayingTitle,
-            HorizontalAlignment::Left,
-            BLACK,
-            line_gap,
-            width,
-            height,
-        )?
-        else {
-            return Ok(canvas);
-        };
-        text_y = next_y;
 
         let artist = sanitize_single_line(&format!(
             "Artist: {}",
             snapshot.artist.as_deref().unwrap_or("Unknown")
         ));
-        let Some(next_y) = self.draw_line(
-            &mut canvas,
-            margin,
-            text_y,
-            inner_width,
-            &artist,
-            TextRole::NowPlayingMetadata,
-            HorizontalAlignment::Left,
-            BLACK,
-            line_gap,
-            width,
-            height,
-        )?
-        else {
-            return Ok(canvas);
-        };
-        text_y = next_y;
 
         let album = sanitize_single_line(&format!(
             "Album: {}",
             snapshot.album.as_deref().unwrap_or("Unknown")
         ));
-        let Some(next_y) = self.draw_line(
-            &mut canvas,
-            margin,
-            text_y,
-            inner_width,
-            &album,
-            TextRole::NowPlayingMetadata,
-            HorizontalAlignment::Left,
-            BLACK,
-            line_gap,
-            width,
-            height,
-        )?
-        else {
-            return Ok(canvas);
-        };
-        text_y = next_y;
 
-        let Some(state) = state else {
-            return Ok(canvas);
-        };
-        let Some(next_y) = self.draw_line(
-            &mut canvas,
-            margin,
-            text_y,
-            inner_width,
-            state,
-            TextRole::NowPlayingState,
-            HorizontalAlignment::Left,
-            BLACK,
-            line_gap,
-            width,
-            height,
-        )?
-        else {
-            return Ok(canvas);
-        };
-        text_y = next_y;
+        for (text, role) in [
+            (title.as_str(), TextRole::NowPlayingTitle),
+            (artist.as_str(), TextRole::NowPlayingMetadata),
+            (album.as_str(), TextRole::NowPlayingMetadata),
+        ]
+        .into_iter()
+        .chain(state.map(|s| (s, TextRole::NowPlayingState)))
+        {
+            let line = Line {
+                x: margin,
+                y: text_y,
+                width: inner_width,
+                role,
+                alignment: HorizontalAlignment::Left,
+                luminance: BLACK,
+            };
+            let Some(bottom) = self.draw_line(&mut canvas, text, line)? else {
+                return Ok(canvas);
+            };
+            text_y = bottom.saturating_add(line_gap);
+        }
 
-        if let Some((elapsed, duration, ratio)) = valid_progress(snapshot) {
-            self.draw_progress(
-                &mut canvas,
-                margin,
-                text_y,
-                inner_width,
-                elapsed,
-                duration,
-                ratio,
-                width,
-                height,
-            )?;
+        if state.is_some()
+            && let Some(progress) = valid_progress(snapshot)
+        {
+            self.draw_progress(&mut canvas, layout, text_y, progress)?;
         }
 
         Ok(canvas)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn draw_line(
         &mut self,
         canvas: &mut GrayCanvas,
-        x: u16,
-        y: u16,
-        width: u16,
         text: &str,
-        role: TextRole,
-        alignment: HorizontalAlignment,
-        luminance: u8,
-        gap: u16,
-        canvas_width: u16,
-        canvas_height: u16,
+        Line {
+            x,
+            y,
+            width,
+            role,
+            alignment,
+            luminance,
+        }: Line,
     ) -> Result<Option<u16>, String> {
+        let (canvas_width, canvas_height) = canvas.dimensions();
         let line_height = role.style().line_height;
         if y >= canvas_height || canvas_height - y < line_height {
             return Ok(None);
@@ -303,7 +246,7 @@ impl NowPlayingRenderer {
             )
             .map_err(|error| format!("failed to rasterize {role:?} text: {error}"))?;
         canvas.draw_binary_coverage(&raster.mask, luminance);
-        Ok(Some(y.saturating_add(line_height).saturating_add(gap)))
+        Ok(Some(y.saturating_add(line_height)))
     }
 
     fn draw_artwork_placeholder(
@@ -312,8 +255,6 @@ impl NowPlayingRenderer {
         x: u16,
         y: u16,
         side: u16,
-        canvas_width: u16,
-        canvas_height: u16,
     ) -> Result<(), String> {
         let line_height = TextRole::NowPlayingState.style().line_height;
         if side < line_height {
@@ -322,33 +263,32 @@ impl NowPlayingRenderer {
         let line_y = y.saturating_add((side - line_height) / 2);
         self.draw_line(
             canvas,
-            x,
-            line_y,
-            side,
             "NO ART",
-            TextRole::NowPlayingState,
-            HorizontalAlignment::Center,
-            BLACK,
-            0,
-            canvas_width,
-            canvas_height,
+            Line {
+                x,
+                y: line_y,
+                width: side,
+                role: TextRole::NowPlayingState,
+                alignment: HorizontalAlignment::Center,
+                luminance: BLACK,
+            },
         )?;
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn draw_progress(
         &mut self,
         canvas: &mut GrayCanvas,
-        margin: u16,
+        layout: &HeaderLayout,
         text_y: u16,
-        inner_width: u16,
-        elapsed: f64,
-        duration: f64,
-        ratio: f64,
-        canvas_width: u16,
-        canvas_height: u16,
+        (elapsed, duration, ratio): (f64, f64, f64),
     ) -> Result<(), String> {
+        let HeaderLayout {
+            margin,
+            inner_width,
+            ..
+        } = *layout;
+        let (canvas_width, canvas_height) = canvas.dimensions();
         let gap = (margin / 2).clamp(4, 12);
         let bar_height = (canvas_width.min(canvas_height) / 100).clamp(4, 12);
         let bar_y = text_y.saturating_add(gap);
@@ -375,16 +315,15 @@ impl NowPlayingRenderer {
         let times = format!("{} / {}", format_time(elapsed), format_time(duration));
         self.draw_line(
             canvas,
-            margin,
-            time_y,
-            inner_width,
             &times,
-            TextRole::NowPlayingMetadata,
-            HorizontalAlignment::Left,
-            BLACK,
-            0,
-            canvas_width,
-            canvas_height,
+            Line {
+                x: margin,
+                y: time_y,
+                width: inner_width,
+                role: TextRole::NowPlayingMetadata,
+                alignment: HorizontalAlignment::Left,
+                luminance: BLACK,
+            },
         )?;
         Ok(())
     }

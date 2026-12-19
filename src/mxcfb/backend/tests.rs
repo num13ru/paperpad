@@ -195,6 +195,13 @@ fn cache_changes_only_after_accepted_remote_update() {
     assert_eq!(cached.pixel_format(), paper_protocol::PixelFormat::Gray8);
     assert_eq!(cached.payload(), &gray8_pixels);
 
+    assert_rejected_frames_preserve_gray8(&mut backend, gray8_pixels);
+}
+
+fn assert_rejected_frames_preserve_gray8(
+    backend: &mut MxcfbDisplayBackend,
+    gray8_pixels: [u8; 64],
+) {
     let wrong_pixels = [0x80, 0x00];
     let wrong = RemoteFrame::new(
         4,
