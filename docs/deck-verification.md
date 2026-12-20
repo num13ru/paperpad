@@ -47,3 +47,20 @@ A fourth client exported source frames. The log showed two seeks, to
 one play/pause and a byte-identical Home PNG on return. This exercised the headless PaperView
 path. The native window, real Apple Music controls, live mute writes and
 Kindle acceptance remain unverified.
+
+## Device pairing
+
+The workspace checks and static ARMv7 verification passed. Loopback tests
+negotiated PPFB v2 and v3 through TLS 1.3, rejected an unknown client
+and a mismatched host, and transferred a 2 MB frame-sized buffer with
+concurrent reverse traffic. A PaperSpoon listener test used an isolated
+catalog and harmless shell command. The allowed tap ran once per session
+across two connections. A second task and a legacy tap stayed locked.
+Revocation closed the connection. The real task gate also rejected
+observation-only requests and allowed an already launched child to finish.
+
+On the connected Paperwhite, independent USB readback matched the static
+build SHA-256 `f2f378081d2d9bc2a1d645e2cc3d6977701671723d87c8fabf52fcee31e9ab4f`.
+Both provisioned public certificates matched the host store. The device's
+rollback copy matched the previously installed binary. No live Kindle TLS
+handshake, evdev run, timing measurement or external ping was performed.

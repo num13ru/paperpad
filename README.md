@@ -61,6 +61,10 @@ Select **Now Playing → Start** to begin live updates. Launch with
 
 ### Preview an application deck
 
+For automatic authorization of host tasks, [pair the Kindle over USB](docs/pairing.md).
+Paired clients use mutual TLS on TCP 5582. Legacy clients keep TCP 5581
+and cannot launch real catalog tasks.
+
 ```sh
 nix develop -c cargo run -p paperspoon -- 5581 paperspoon.log \
   --deck=tools/paperspoon/examples/deck-workspace.toml \

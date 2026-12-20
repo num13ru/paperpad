@@ -23,6 +23,9 @@ both terminal commands.
 
 ## Deck walkthrough
 
+Use the [PaperView pairing instructions](pairing.md#paperview) to test TLS
+with a dedicated identity. The unpaired workflow below uses simulated tasks.
+
 Use the [README launch example](../README.md#preview-an-application-deck)
 in a terminal. For edit tests copy the workspace example to a disposable
 file and pass that path to `--deck`. Leave any existing display session

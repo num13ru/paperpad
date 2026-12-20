@@ -72,9 +72,8 @@ app sequence. Older peers keep app behavior. Writes name the observed UID
 and desired state. Readback confirms the mark. When another global audio
 watcher is active the bridge leaves it alone and reconciles on heartbeat.
 
-Tasks start locked. PPFB has no persistent device identity. Only arm on a
-trusted network with a trusted client. Any client controlling that session
-can trigger an armed key. Use a private, operator-owned catalog (mode 0600
+Real tasks require a [paired device](pairing.md) and an explicit allowlist.
+Legacy clients stay locked. Use a private, operator-owned catalog (mode 0600
 in a private directory), trusted executables, PATH and working tree. A build
 can execute project code. Keep secrets out of arguments shown in the console.
 
@@ -92,9 +91,10 @@ timeout_secs = 300
 ```
 
 The host resolves the executable once at startup and resolves cwd relative
-to the catalog. Ctrl+T selects the task. Check the client, arguments and
-directory, then Ctrl+G arms or disarms that task for this display connection.
-Disconnect, replacement, binding changes and shutdown revoke authorization.
+to the catalog. Ctrl+T inspects tasks. Ctrl+G is for simulated tasks only.
+Each authenticated connection receives its device's allowed task IDs if
+they also exist in the catalog and deck. Changing a binding suspends the
+affected task until the next authenticated connection.
 Switching pages or losing Lua preserves it. A launched task can finish after
 disconnect. The single worker rejects concurrent starts. It spawns directly
 with null standard streams and shows only status and exit code. Timeout and
