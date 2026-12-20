@@ -45,8 +45,12 @@ implicit page. Use one form per file. The first page is home unless
 `default_page` names another. Page IDs and exact profile bundle selectors
 must each be unique. Buttons can repeat across pages.
 
-Automatic mode applies the first focus snapshot immediately, then waits for
-150 ms of stable focus before choosing the matching profile or home.
+With an explicit `default_page`, PaperSpoon starts on that page even if
+the focused app matches a profile. Without it, the first focus snapshot
+selects the matching profile immediately. In `home (auto)`, `home` is the
+page and `auto` means subsequent focus changes select a profile or home
+after 150 ms of stable focus. Provider reconnects apply focus immediately
+unless the page is pinned.
 PaperSpoon subscribes to the union of apps and selectors on all pages and
 uses the existing focused app observation. A page tap pins even the current
 page. Ctrl+B pins home. Follow or Ctrl+Y clears the pin and immediately uses

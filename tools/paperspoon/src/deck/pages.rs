@@ -1,15 +1,20 @@
+#[cfg(test)]
+fn example_config() -> Config {
+    toml::from_str(include_str!("../../examples/deck-pages.toml")).unwrap()
+}
+
 #[test]
 fn navigation_precedence() {
-    let mut nav = Navigation::new(
-        Book::validate(
-            toml::from_str(include_str!("../../examples/deck-pages.toml")).unwrap(),
-            Path::new("."),
-        )
-        .unwrap(),
-    );
+    let mut nav = Navigation::new(Book::validate(example_config(), Path::new(".")).unwrap());
     let kitty = Some("net.kovidgoyal.kitty".to_string());
     let now = Instant::now();
+    nav.observe(None, now, true, false);
     nav.observe(kitty.clone(), now, true, true);
+    nav.observe(kitty.clone(), now, false, true);
+    assert!(!nav.tick(now + Duration::from_secs(1)));
+    assert_eq!(nav.current, "home");
+    assert_eq!(nav.revision, 0);
+    nav.navigate(None);
     assert_eq!(nav.current, "dev");
     nav.observe(None, now, false, true);
     assert!(!nav.tick(now + Duration::from_millis(149)));
@@ -21,6 +26,31 @@ fn navigation_precedence() {
     nav.observe(None, now, true, false);
     assert_eq!(nav.current, "dev");
     assert!(nav.navigate(Some("home")));
+}
+
+#[test]
+fn profile_selection_after_startup() {
+    let now = Instant::now();
+    let kitty = Some("net.kovidgoyal.kitty".to_string());
+    let mut nav = Navigation::new(Book::validate(example_config(), Path::new(".")).unwrap());
+    nav.observe(None, now, true, true);
+    nav.observe(kitty.clone(), now, false, true);
+    assert!(!nav.tick(now + Duration::from_millis(149)));
+    assert!(nav.tick(now + Duration::from_millis(150)));
+    assert_eq!(nav.current, "dev");
+    nav.observe(None, now, true, false);
+    nav.observe(None, now, true, true);
+    assert_eq!(nav.current, "home");
+}
+
+#[test]
+fn implicit_home_follows_initial_profile() {
+    let mut config = example_config();
+    config.default_page = None;
+    let mut nav = Navigation::new(Book::validate(config, Path::new(".")).unwrap());
+    let kitty = Some("net.kovidgoyal.kitty".to_string());
+    nav.observe(kitty, Instant::now(), true, true);
+    assert_eq!(nav.current, "dev");
 }
 use super::{Config, Page, PageConfig, Target};
 use std::{
@@ -35,6 +65,7 @@ pub(super) struct Book {
     pages: BTreeMap<String, Arc<Page>>,
     profiles: BTreeMap<String, String>,
     home: String,
+    explicit_home: bool,
 }
 
 fn valid(id: &str) -> bool {
@@ -57,6 +88,7 @@ impl Book {
         Self {
             pages: [("home".into(), Arc::new(page))].into(),
             home: "home".into(),
+            explicit_home: false,
             profiles: BTreeMap::new(),
         }
     }
@@ -74,6 +106,7 @@ impl Book {
             }],
         };
         let first = definitions.first().ok_or("pages cannot be empty")?;
+        let explicit_home = config.default_page.is_some();
         let home = config.default_page.unwrap_or_else(|| first.id.clone());
         let mut pages = BTreeMap::new();
         let mut resources = BTreeMap::new();
@@ -117,6 +150,7 @@ impl Book {
             pages,
             profiles,
             home,
+            explicit_home,
         })
     }
 
@@ -187,6 +221,7 @@ pub(super) struct Navigation {
     pub subscription_epoch: u64,
     current: String,
     pinned: bool,
+    received_snapshot: bool,
     focus: Option<String>,
     due: Option<Instant>,
 }
@@ -197,6 +232,7 @@ impl Navigation {
             current: book.home.clone(),
             book: Arc::new(book),
             pinned: false,
+            received_snapshot: false,
             focus: None,
             due: None,
             revision: 0,
@@ -243,6 +279,14 @@ impl Navigation {
             self.focus = None;
             self.due = None;
             return;
+        }
+        if !self.received_snapshot {
+            self.received_snapshot = true;
+            if self.book.explicit_home {
+                // Remember startup focus for Follow without overriding default_page.
+                self.focus = focus;
+                return;
+            }
         }
         if self.focus != focus || initial {
             self.focus = focus;
