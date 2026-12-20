@@ -106,6 +106,7 @@ fn copy_to_clipboard(text: &str) -> io::Result<&'static str> {
 
 /// The main event loop. Returns on quit; the guard restores the terminal.
 fn run_tui_event_loop(
+    provider: &super::provider::Worker,
     app: &mut TuiApp,
     status: &SharedStatus,
     command_tx: &mpsc::SyncSender<QueuedCommand>,
@@ -133,7 +134,7 @@ fn run_tui_event_loop(
 
         if event::poll(Duration::from_millis(50))? {
             dirty = true;
-            if let Some(effect) = read_input(app, &mut hits)?
+            if let Some(effect) = read_input(app, &mut hits, provider)?
                 && apply_effect(
                     app,
                     command_tx,
@@ -189,11 +190,21 @@ fn drain_outcomes(
     dirty
 }
 
-fn read_input(app: &mut TuiApp, hits: &mut view::HitAreas) -> Result<Option<TuiEffect>, io::Error> {
+fn read_input(
+    app: &mut TuiApp,
+    hits: &mut view::HitAreas,
+    provider: &super::provider::Worker,
+) -> Result<Option<TuiEffect>, io::Error> {
     let effect = match event::read()? {
         Event::Key(key) => {
             if key.kind != event::KeyEventKind::Release && keys::is_ctrl_c(key) {
                 return Ok(Some(TuiEffect::Quit));
+            }
+            if key.kind != event::KeyEventKind::Release
+                && let event::KeyCode::F(n @ 1..=8) = key.code
+                && provider.control(n)
+            {
+                return Ok(None);
             }
             keys::translate_key(key, app.is_editing()).and_then(|key| app.handle_key(key))
         }
@@ -372,10 +383,10 @@ pub(crate) fn run(opts: Options) -> io::Result<()> {
     let _signals = StopSignals::register(&status.stop_flag())?;
     latency::init(&opts.latency_log_path);
 
-    let (listener, tcp_port, discovery_worker) = bind_servers(&opts, &status)?;
-
     let current = CurrentConnection::default();
     let frame_sender = FrameSender::new(current.clone());
+    let deck_worker = super::provider::Worker::start(&opts, frame_sender.clone())?;
+    let (listener, tcp_port, discovery_worker) = bind_servers(&opts, &status)?;
     let live = Arc::new(LiveNowPlaying::new(
         frame_sender.clone(),
         opts.live_provider,
@@ -388,7 +399,7 @@ pub(crate) fn run(opts: Options) -> io::Result<()> {
         frame_sender: frame_sender.clone(),
         live: Arc::clone(&live),
         video: Video::new(opts.video.clone()),
-        application_ui: paperspoon::application_ui::ApplicationUi::default(),
+        application_ui: paperspoon::application_ui::ApplicationUi::new(opts.deck.clone()),
         application_viewport_tx,
         log_path: opts.log_path.clone(),
     };
@@ -433,7 +444,15 @@ pub(crate) fn run(opts: Options) -> io::Result<()> {
     let result = if status.stopping() {
         Ok(())
     } else {
-        run_tui_event_loop(&mut app, &status, &command_tx, &outcome_rx, &live, &header)
+        run_tui_event_loop(
+            &deck_worker,
+            &mut app,
+            &status,
+            &command_tx,
+            &outcome_rx,
+            &live,
+            &header,
+        )
     };
 
     status.stop();

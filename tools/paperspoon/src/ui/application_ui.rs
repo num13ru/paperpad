@@ -2,8 +2,8 @@
 
 use crate::text_renderer::{HorizontalAlignment, TextOverflow, TextRole};
 
-const GRID_COLUMNS: u16 = 3;
-const GRID_ROWS: u16 = 3;
+use crate::deck::Deck;
+use std::{cell::RefCell, sync::Arc};
 const CELL_MARGIN: u16 = 20;
 const GRID_TOP_INSET: u16 = 60;
 const STATUS_BAR_HEIGHT: u16 = 40;
@@ -12,8 +12,6 @@ const TITLE_BASELINE: u16 = 40;
 
 /// PaperSpoon application title.
 pub const TITLE_TEXT: &str = "PaperSpoon button grid: tap 1-9";
-
-const BUTTON_LABELS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 /// Half-open rectangle in remote-viewport coordinates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,11 +52,12 @@ pub struct TextRun<'a> {
 }
 
 /// One host-owned application button. Exit is intentionally not represented.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ButtonLayout {
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ButtonLayout<'a> {
+    pub app: Option<crate::deck::AppDisplay>,
     pub id: u8,
     pub bounds: Rect,
-    pub label: TextRun<'static>,
+    pub label: TextRun<'a>,
     pub pressed: bool,
 }
 
@@ -68,19 +67,56 @@ pub struct ApplicationLayout<'a> {
     pub width: u16,
     pub height: u16,
     pub title: TextRun<'static>,
-    pub buttons: Vec<ButtonLayout>,
+    pub buttons: Vec<ButtonLayout<'a>>,
     pub status_region: Rect,
     pub status: Option<TextRun<'a>>,
 }
 
 /// Host-owned application state, independent from transport and rendering.
-#[derive(Debug, Default, Eq, PartialEq)]
+#[derive(Debug, Default, Clone)]
 pub struct ApplicationUi {
+    deck: Arc<Deck>,
+    geometry: RefCell<Geometry>,
     status: Option<String>,
     pressed_button: Option<u8>,
 }
 
 impl ApplicationUi {
+    pub fn new(deck: Arc<Deck>) -> Self {
+        Self {
+            deck,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn revision(&self) -> std::sync::Weak<Deck> {
+        Arc::downgrade(&self.deck)
+    }
+
+    pub(crate) fn resolve(&self, revision: &std::sync::Weak<Deck>, slot: u8) -> Option<String> {
+        if !revision.ptr_eq(&self.revision()) {
+            return None;
+        }
+        Some(self.deck.target(slot)?.0.to_owned())
+    }
+
+    pub(crate) fn hit(&self, width: u16, height: u16, x: u16, y: u16) -> Option<u8> {
+        self.geometry(width, height)
+            .cells
+            .iter()
+            .find(|(_, rect)| rect.contains(x, y))
+            .map(|(slot, _)| *slot)
+    }
+
+    fn geometry(&self, width: u16, height: u16) -> std::cell::Ref<'_, Geometry> {
+        if self.geometry.borrow().size != (width, height) {
+            self.geometry.replace(Geometry {
+                size: (width, height),
+                cells: button_grid(width, height, &self.deck),
+            });
+        }
+        self.geometry.borrow()
+    }
     /// Replace the host-owned pressed button and report whether rendering changed.
     pub(crate) fn set_pressed_button(&mut self, pressed_button: Option<u8>) -> bool {
         if self.pressed_button == pressed_button {
@@ -123,6 +159,7 @@ impl ApplicationUi {
         });
         let title_x = TITLE_X.min(width - 1);
 
+        let snapshot = self.deck.snapshot();
         Some(ApplicationLayout {
             width,
             height,
@@ -137,50 +174,72 @@ impl ApplicationUi {
                 role: TextRole::ApplicationTitle,
                 alignment: HorizontalAlignment::Left,
                 overflow: TextOverflow::Ellipsis,
-                text: TITLE_TEXT,
+                text: if self.deck.builtin {
+                    TITLE_TEXT
+                } else {
+                    "PaperSpoon"
+                },
             },
-            buttons: button_grid(width, height, self.pressed_button),
+            buttons: self
+                .geometry(width, height)
+                .cells
+                .iter()
+                .map(|&(id, bounds)| ButtonLayout {
+                    app: self.deck.display(id, &snapshot),
+                    id,
+                    bounds,
+                    pressed: self.pressed_button == Some(id),
+                    label: TextRun {
+                        area: bounds,
+                        vertical: VerticalTextPlacement::Center,
+                        role: TextRole::ButtonLabel,
+                        alignment: HorizontalAlignment::Center,
+                        overflow: if self.deck.builtin {
+                            TextOverflow::Clip
+                        } else {
+                            TextOverflow::Ellipsis
+                        },
+                        text: self.deck.label(id),
+                    },
+                })
+                .collect(),
             status_region,
             status,
         })
     }
 }
 
-fn button_grid(width: u16, height: u16, pressed_button: Option<u8>) -> Vec<ButtonLayout> {
-    let Some(side) = grid_cell_side(width, height) else {
+#[derive(Debug, Default, Clone)]
+struct Geometry {
+    size: (u16, u16),
+    cells: Vec<(u8, Rect)>,
+}
+
+fn button_grid(width: u16, height: u16, deck: &Deck) -> Vec<(u8, Rect)> {
+    let columns = deck.columns;
+    let Some(side) = grid_cell_side(width, height, columns, deck.rows) else {
         return Vec::new();
     };
     let row_gap = CELL_MARGIN * 2;
     let inner_width = width - CELL_MARGIN * 2;
-    let mut buttons = Vec::with_capacity(usize::from(GRID_COLUMNS * GRID_ROWS));
-
-    for row in 0..GRID_ROWS {
-        for column in 0..GRID_COLUMNS {
-            let x = u32::from(CELL_MARGIN)
-                + u32::from(inner_width - side) * u32::from(column) / u32::from(GRID_COLUMNS - 1);
-            let y = GRID_TOP_INSET + row * (side + row_gap);
-            let index = usize::from(row * GRID_COLUMNS + column);
-            let id = index as u8 + 1;
-            let bounds = Rect {
-                x: x as u16,
-                y,
-                width: side,
-                height: side,
-            };
-            buttons.push(ButtonLayout {
-                id,
-                bounds,
-                label: TextRun {
-                    area: bounds,
-                    vertical: VerticalTextPlacement::Center,
-                    role: TextRole::ButtonLabel,
-                    alignment: HorizontalAlignment::Center,
-                    overflow: TextOverflow::Clip,
-                    text: BUTTON_LABELS[index],
-                },
-                pressed: pressed_button == Some(id),
-            });
-        }
+    let mut buttons = Vec::with_capacity(deck.slots().len());
+    for id in deck.slots() {
+        let index = u16::from(id) - 1;
+        let (row, column) = (index / columns, index % columns);
+        let x = if columns == 1 {
+            u32::from(width - side) / 2
+        } else {
+            u32::from(CELL_MARGIN)
+                + u32::from(inner_width - side) * u32::from(column) / u32::from(columns - 1)
+        };
+        let y = GRID_TOP_INSET + row * (side + row_gap);
+        let bounds = Rect {
+            x: x as u16,
+            y,
+            width: side,
+            height: side,
+        };
+        buttons.push((id, bounds));
     }
 
     buttons
@@ -196,15 +255,15 @@ fn horizontal_inset(rect: Rect, margin: u16) -> Rect {
     }
 }
 
-fn grid_cell_side(width: u16, height: u16) -> Option<u16> {
+fn grid_cell_side(width: u16, height: u16, columns: u16, rows: u16) -> Option<u16> {
     if width == 0 || height == 0 {
         return None;
     }
     let row_gap = CELL_MARGIN * 2;
-    let fixed_vertical_overhead = GRID_TOP_INSET + (GRID_ROWS - 1) * row_gap + STATUS_BAR_HEIGHT;
-    let side = (width / GRID_COLUMNS)
+    let fixed_vertical_overhead = GRID_TOP_INSET + (rows - 1) * row_gap + STATUS_BAR_HEIGHT;
+    let side = (width / columns)
         .saturating_sub(CELL_MARGIN * 2)
-        .min(height.saturating_sub(fixed_vertical_overhead) / GRID_ROWS);
+        .min(height.saturating_sub(fixed_vertical_overhead) / rows);
     (side > 0).then_some(side)
 }
 
@@ -250,7 +309,7 @@ mod tests {
                     height: 384,
                 }
             );
-            assert_eq!(button.label.text, BUTTON_LABELS[index]);
+            assert_eq!(button.label.text, (index + 1).to_string());
             assert_eq!(button.label.area, button.bounds);
             assert_eq!(button.label.vertical, VerticalTextPlacement::Center);
             assert_eq!(button.label.role, TextRole::ButtonLabel);

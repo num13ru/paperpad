@@ -1,5 +1,6 @@
 //! Deterministic host-side application UI components for PaperSpoon.
 
+pub mod deck;
 mod media;
 pub mod operator;
 pub mod operator_log;

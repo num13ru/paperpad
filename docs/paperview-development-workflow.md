@@ -36,6 +36,43 @@ cargo run -p paperspoon -- \
 Leave the fullscreen console open. Its diagnostic buttons send frames to the
 connected client.
 
+## Deck preview
+
+Instead of the first command, start with the
+[action layout](../tools/paperspoon/examples/deck-actions.toml).
+
+```sh
+nix develop -c cargo run -p paperspoon -- 5581 paperspoon.log \
+  --deck=tools/paperspoon/examples/deck-actions.toml --no-forward-url
+```
+
+Use the interactive client below. Tap **Prev** and check for
+`button=1 semantic=media.previous dispatch=disabled`. The lower row is inert.
+Swap slots 1 and 3 in a copy and restart with the copy. The same position now
+logs `media.next`. For the app layout, quit PaperSpoon with **Q**, then run
+
+```sh
+nix develop -c cargo run -p paperspoon -- 5581 paperspoon.log \
+  --deck=tools/paperspoon/examples/deck.toml --deck-provider=fake --no-forward-url
+```
+
+The fake provider uses labels until a custom PNG is supplied. Tap kitty twice
+quickly. Expect one activation, an ellipsis and then a focus border. In the
+PaperSpoon terminal, **F1** cycles through unique bundle IDs in sorted order
+(initially Music), **F2** focuses, **F3** starts in the background,
+**F4** stops, **F5** hides, **F6** toggles command refusal, **F7** disconnects
+or reconnects, and **F8** marks the app missing. On a Mac keyboard you may
+need **Fn**. Confirm that focusing Safari leaves a dot on kitty. Tap Safari
+again to hide it. Change focus during video or Now Playing and return to the
+deck to see the latest state.
+
+For [live integration](paperspoon-deck.md), switch to
+`--deck-provider=hammerspoon` with forwarding disabled first. Check icons,
+switch apps with ⌘Tab and observe focus without touching the preview. Only
+enable dispatch with a trusted client. Use an app you can safely quit for
+cold launch and quit checks. Reload the Lua bridge during launch and verify
+the app state recovers without a second command.
+
 ## Terminal 2: start PaperView
 
 ```sh
