@@ -195,6 +195,14 @@ impl Session<'_> {
             }
             return;
         }
+        let Some(presented) = self.frame_sender.presented(self.viewport) else {
+            self.input.set_viewport(&mut self.ui, None);
+            return;
+        };
+        self.ui = presented;
+        if !self.input.is_active() {
+            self.input.set_viewport(&mut self.ui, Some(self.viewport));
+        }
         let input_result = self.input.handle_pointer(&mut self.ui, pointer);
         latency::record(
             "input_processed",
@@ -421,8 +429,18 @@ fn dispatch_action(
         ),
     );
     use crate::options::DeckProvider;
-    let dispatch = if let paperspoon::deck::Target::Task(id) = &activation.intent.target {
-        options.tasks.launch(id)
+    use paperspoon::deck::Target;
+    let revision = activation.intent.revision;
+    let dispatch = if revision != options.deck.revision() {
+        "stale"
+    } else if let Target::Page(id) = &activation.intent.target {
+        options.deck.navigate(revision, Some(id));
+        "page"
+    } else if let Target::Follow = &activation.intent.target {
+        options.deck.navigate(revision, None);
+        "follow"
+    } else if let Target::Task(id) = &activation.intent.target {
+        options.tasks.reserve(id, revision)
     } else if !options.forward_url && options.provider != DeckProvider::Fake {
         "disabled"
     } else if options.provider != DeckProvider::Url {

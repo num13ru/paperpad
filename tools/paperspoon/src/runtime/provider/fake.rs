@@ -51,6 +51,18 @@ impl Fake {
         });
         count != self.delayed.len()
     }
+    pub fn resubscribe(&mut self, ids: BTreeSet<String>) {
+        self.ids = ids.into_iter().collect();
+        self.selected = 0;
+        self.snapshot.apps.retain(|id, _| self.ids.contains(id));
+        for id in &self.ids {
+            self.snapshot
+                .apps
+                .entry(id.clone())
+                .or_insert(Status::Stopped);
+        }
+        self.delayed.clear();
+    }
     pub fn new(ids: BTreeSet<String>) -> Self {
         let mut snapshot = Snapshot {
             audio: Audio::Known {

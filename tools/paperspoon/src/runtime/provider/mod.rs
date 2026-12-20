@@ -1,5 +1,6 @@
 mod commands;
 mod fake;
+mod reload;
 #[cfg(unix)]
 mod socket;
 
@@ -23,6 +24,8 @@ use std::{
 };
 
 pub(super) struct Worker {
+    deck: Arc<Deck>,
+    reload: Arc<AtomicBool>,
     tasks: crate::session::tasks::Tasks,
     controls: Option<SyncSender<Event>>,
     stop: Arc<AtomicBool>,
@@ -32,6 +35,8 @@ pub(super) struct Worker {
 impl Worker {
     pub fn start(opts: &Options, sender: FrameSender) -> io::Result<Self> {
         let mut worker = Self {
+            deck: opts.deck.clone(),
+            reload: Default::default(),
             tasks: opts.tasks.clone(),
             controls: None,
             stop: Default::default(),
@@ -61,6 +66,9 @@ impl Worker {
             _ => return Err(io::Error::other("Deck provider needs Unix sockets")),
         };
         worker.threads.extend(provider);
+        let watch = reload::Watch::new(opts, worker.reload.clone());
+        let quit = worker.stop.clone();
+        worker.threads.push(thread::spawn(move || watch.run(quit)));
         let stopping = worker.stop.clone();
         worker.threads.push(thread::spawn(move || {
             while !stopping.load(Ordering::Acquire) {
@@ -78,11 +86,18 @@ impl Worker {
     }
 
     pub fn summary(&self) -> String {
-        self.tasks.describe()
+        format!("{}{}", self.deck.summary(), self.tasks.describe())
     }
 
     pub fn local(&self, key: char, target: Option<&crate::session::server::FrameTarget>) {
-        self.tasks.control(key, target);
+        match key {
+            'r' => self.reload.store(true, Ordering::Release),
+            'b' | 'y' => {
+                self.deck
+                    .navigate(self.deck.revision(), (key == 'b').then_some(""));
+            }
+            _ => self.tasks.control(key, target),
+        }
     }
 
     pub fn control(&self, key: u8) -> bool {
@@ -107,6 +122,8 @@ impl Drop for Worker {
 }
 
 struct Engine {
+    epoch: u64,
+    audio: bool,
     deck: Arc<Deck>,
     wake: SyncSender<()>,
     generation: u64,
@@ -115,8 +132,11 @@ struct Engine {
 }
 
 impl Engine {
+    fn subscription_changed(&self) -> bool {
+        self.epoch != self.deck.epoch()
+    }
     fn capabilities(&self) -> Vec<&'static str> {
-        if self.deck.audio_enabled() {
+        if self.audio {
             vec![paperspoon::deck::MUTE]
         } else {
             vec![]
@@ -124,7 +144,10 @@ impl Engine {
     }
     fn subscribe(&mut self) -> (u64, std::collections::BTreeSet<String>) {
         self.generation += 1;
-        (self.generation, self.deck.bundles())
+        let (epoch, subscription) = self.deck.subscription();
+        self.epoch = epoch;
+        self.audio = subscription.audio;
+        (self.generation, subscription.bundles)
     }
 
     fn expire(&mut self) -> Vec<String> {
@@ -139,6 +162,8 @@ impl Engine {
             deck,
             wake,
             generation: 0,
+            epoch: 0,
+            audio: false,
             snapshot: Snapshot::default(),
             requests: commands::Requests::new(Duration::from_secs(5)),
         }
@@ -146,7 +171,10 @@ impl Engine {
 
     fn publish(&self, online: bool) {
         let generation = if online { self.generation } else { 0 };
-        if self.deck.publish(generation, &self.snapshot) {
+        if self
+            .deck
+            .publish_for(self.epoch, generation, &self.snapshot)
+        {
             operator_log::info!("Deck: {:?}", self.snapshot.apps);
             let _ = self.wake.try_send(());
         }
@@ -164,7 +192,10 @@ impl Engine {
         let Event::Tap(intent) = event else {
             return None;
         };
-        if intent.generation != self.generation {
+        if intent.generation != self.generation
+            || self.deck.revision() != intent.revision
+            || self.subscription_changed()
+        {
             return None;
         }
         let (target, app) = match intent.target {
@@ -195,6 +226,17 @@ impl Engine {
             "Deck F1 next, F2 focus, F3 start, F4 quit, F5 hide, F6 refusal, F7 link, F8 missing"
         );
         while !stop.load(Ordering::Acquire) {
+            if self.subscription_changed() {
+                self.requests.clear();
+                let (_, ids) = self.subscribe();
+                fake.resubscribe(ids);
+                if fake.online {
+                    self.snapshot = fake.snapshot.clone();
+                    self.publish(true)
+                } else {
+                    self.disconnect()
+                }
+            }
             if fake.advance() && fake.online {
                 self.snapshot.apps = fake.snapshot.apps.clone();
                 self.observed();

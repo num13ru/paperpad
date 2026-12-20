@@ -27,6 +27,7 @@ timeout_secs=3"#,
     let target = token.at_viewport((640, 800));
     service.connect(Some(target.clone()));
     assert_eq!(service.launch("paper.build"), "locked");
+    assert!(service.describe().contains("/bin/") || service.describe().contains("/sh"));
     service.control('g', Some(&target));
     assert_eq!(service.launch("paper.build"), "reserved");
     assert_eq!(service.launch("paper.build"), "busy");
@@ -60,8 +61,8 @@ timeout_secs=3"#,
 fn cosmetic_refresh_preserves_contact_and_respects_mode_and_connection() {
     use paperspoon::deck::{Deck, Snapshot, Status};
     let deck = Arc::new(Deck::parse(include_str!("../../examples/deck.toml")).unwrap());
-    let mut ui = ApplicationUi::new(deck.clone());
     deck.publish(1, &Snapshot::default());
+    let mut ui = ApplicationUi::new(deck.clone());
     let mut input = ApplicationInput::default();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let current = CurrentConnection::default();

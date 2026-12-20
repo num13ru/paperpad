@@ -224,6 +224,9 @@ fn session(
     let mut buffer = [0; 8192];
     let mut last = Instant::now();
     while !stop.load(Ordering::Acquire) {
+        if engine.subscription_changed() {
+            return Ok(());
+        }
         if last.elapsed() > IDLE {
             return Err(io::Error::other("provider timeout"));
         }

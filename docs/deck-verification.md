@@ -12,3 +12,12 @@ and duplicate launches, client replacement, failure, large output and killing
 a timed-out process group. A separate read-only Hammerspoon subscription
 negotiated audio and returned a known output state. No system mute change
 or hardware output switch was performed.
+
+## M5
+
+178 PaperSpoon tests, workspace checks, formatting and deslop-please passed.
+Tests exercised the 150 ms focus threshold, manual pin and Follow, offline
+navigation, held and queued actions, rename saves, malformed input, recovery
+and subscription epochs. A macOS concurrent fork exposed a transient live
+listener in the stale-socket fixture. The test now verifies its precondition.
+No live foreground switch or physical display timing was measured.

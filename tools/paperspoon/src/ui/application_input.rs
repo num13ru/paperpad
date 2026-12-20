@@ -129,6 +129,7 @@ mod tests {
                 ..Default::default()
             };
             deck.publish(1, &snapshot);
+            ui = ui.latest();
             let layout = ui.layout(1272, 1624).unwrap();
             assert_eq!(layout.buttons[1].detail, layout.buttons[3].detail);
             if uid == "speaker" {
@@ -155,6 +156,28 @@ mod tests {
         input
     }
 
+    #[test]
+    fn held_slot_follows_only_cosmetic_reloads() {
+        use crate::deck::Deck;
+        let pages = include_str!("../../examples/deck-pages.toml");
+        let deck = std::sync::Arc::new(Deck::parse(pages).unwrap());
+        let mut ui = ApplicationUi::new(deck.clone());
+        let mut input = tracker(&mut ui);
+        for cancel in [false, true] {
+            input.handle_pointer(&mut ui, pointer(V2PointerPhase::Down, 60, 90));
+            if cancel {
+                deck.navigate(0, Some("dev"));
+            } else {
+                deck.install(
+                    Deck::parse(&pages.replace("Dev", "Work")).unwrap(),
+                    &mut Default::default(),
+                );
+            }
+            ui = ui.latest();
+            let result = input.handle_pointer(&mut ui, pointer(V2PointerPhase::Up, 60, 90));
+            assert_eq!(result.activation.is_none(), cancel);
+        }
+    }
     #[test]
     fn every_button_resolves_to_its_host_owned_action() {
         let mut ui = ApplicationUi::default();

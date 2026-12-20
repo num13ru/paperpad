@@ -200,7 +200,7 @@ fn read_input(
         Event::Key(key) => {
             if key.kind == event::KeyEventKind::Press
                 && key.modifiers.contains(event::KeyModifiers::CONTROL)
-                && let event::KeyCode::Char(c @ ('t' | 'g' | 'o')) = key.code
+                && let event::KeyCode::Char(c @ ('t' | 'g' | 'o' | 'b' | 'y' | 'r')) = key.code
             {
                 provider.local(c, visible);
                 return Ok(None);

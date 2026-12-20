@@ -140,6 +140,7 @@ impl Definition {
 
 #[derive(Default)]
 struct Gate {
+    displayed: Option<String>,
     epoch: u64,
     display: Option<FrameTarget>,
     grants: BTreeSet<String>,
@@ -232,7 +233,7 @@ impl Tasks {
     }
 
     pub fn describe(&self) -> String {
-        let g = self.gate.lock().unwrap();
+        let mut g = self.gate.lock().unwrap();
         let Some(id) = self.deck.task_ids().into_iter().nth(g.selected) else {
             return String::new();
         };
@@ -245,7 +246,13 @@ impl Tasks {
         } else {
             "locked"
         };
-        format!("Task {id} {state} | ^T next ^G arm/disarm | ")
+        g.displayed = Some(id.clone());
+        let definition = self
+            .catalog
+            .get(&id)
+            .map(|d| format!("{:?} in {:?} ({}s) | ", d.argv, d.cwd, d.timeout_secs))
+            .unwrap_or_default();
+        format!("Task {id} {state} | ^T next ^G arm/disarm | {definition}")
     }
 
     fn known(&self, id: &str) -> bool {
@@ -257,11 +264,11 @@ impl Tasks {
     }
 
     pub fn control(&self, key: char, visible: Option<&FrameTarget>) {
+        let mut g = self.gate.lock().unwrap();
         let ids = self.deck.task_ids();
         if ids.is_empty() {
             return;
         }
-        let mut g = self.gate.lock().unwrap();
         let count = ids.len();
         g.selected %= count;
         let id = ids.into_iter().nth(g.selected).unwrap();
@@ -271,6 +278,7 @@ impl Tasks {
                 g.epoch += 1;
             }
             'g' if self.enabled
+                && g.displayed.as_ref() == Some(&id)
                 && self.known(&id)
                 && visible
                     .zip(g.display.as_ref())
@@ -290,9 +298,26 @@ impl Tasks {
         self.update(&g)
     }
 
-    pub fn launch(&self, id: &str) -> &'static str {
+    pub fn install(&self, candidate: Deck) {
         let mut g = self.gate.lock().unwrap();
-        if !g.grants.contains(id) || self.stop.load(Ordering::Acquire) {
+        self.deck.install(candidate, &mut g.grants);
+        g.selected = g
+            .displayed
+            .as_ref()
+            .and_then(|id| self.deck.task_ids().iter().position(|key| key == id))
+            .unwrap_or(0);
+        self.update(&g)
+    }
+    #[cfg(test)]
+    pub fn launch(&self, id: &str) -> &'static str {
+        self.reserve(id, self.deck.revision())
+    }
+    pub fn reserve(&self, id: &str, revision: u64) -> &'static str {
+        let mut g = self.gate.lock().unwrap();
+        if revision != self.deck.revision()
+            || !g.grants.contains(id)
+            || self.stop.load(Ordering::Acquire)
+        {
             return "locked";
         }
         if g.active.as_ref().is_some_and(|(_, h)| !h.is_finished()) {
@@ -307,7 +332,7 @@ impl Tasks {
         let key = id.clone();
         let Ok(worker) = thread::Builder::new()
             .name("deck-task".into())
-            .spawn(move || service.execute(key, run, epoch))
+            .spawn(move || service.execute(key, run, epoch, revision))
         else {
             return "worker failed";
         };
@@ -316,35 +341,38 @@ impl Tasks {
         "reserved"
     }
 
-    fn execute(&self, id: String, run: u64, epoch: u64) {
+    fn execute(&self, id: String, run: u64, epoch: u64, revision: u64) {
         let g = self.gate.lock().unwrap();
-        let result =
-            if !g.grants.contains(&id) || g.epoch != epoch || self.stop.load(Ordering::Acquire) {
+        let result = if revision != self.deck.revision()
+            || !g.grants.contains(&id)
+            || g.epoch != epoch
+            || self.stop.load(Ordering::Acquire)
+        {
+            drop(g);
+            "Cancelled".into()
+        } else if self.fake {
+            let outcome = g.outcome;
+            drop(g);
+            for _ in 0..30 {
+                if self.stop.load(Ordering::Acquire) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50))
+            }
+            ["OK (0)", "Failed (1)", "Timeout"][outcome].into()
+        } else {
+            #[cfg(unix)]
+            {
+                let task = &self.catalog[&id];
+                let child = task.spawn();
                 drop(g);
-                "Cancelled".into()
-            } else if self.fake {
-                let outcome = g.outcome;
-                drop(g);
-                for _ in 0..30 {
-                    if self.stop.load(Ordering::Acquire) {
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(50))
-                }
-                ["OK (0)", "Failed (1)", "Timeout"][outcome].into()
-            } else {
-                #[cfg(unix)]
-                {
-                    let task = &self.catalog[&id];
-                    let child = task.spawn();
-                    drop(g);
-                    task.finish(child, &self.stop)
-                }
-                #[cfg(not(unix))]
-                {
-                    return;
-                }
-            };
+                task.finish(child, &self.stop)
+            }
+            #[cfg(not(unix))]
+            {
+                return;
+            }
+        };
         let mut g = self.gate.lock().unwrap();
         if g.run == run {
             operator_log::info!("Task {id} #{run}: {result}");

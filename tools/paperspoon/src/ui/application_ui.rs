@@ -74,19 +74,37 @@ pub struct ApplicationLayout<'a> {
 }
 
 /// Host-owned application state, independent from transport and rendering.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct ApplicationUi {
+    view: crate::deck::View,
     deck: Arc<Deck>,
     geometry: RefCell<Geometry>,
     status: Option<String>,
     pressed_button: Option<u8>,
 }
 
+impl Default for ApplicationUi {
+    fn default() -> Self {
+        Self::new(Arc::new(Deck::default()))
+    }
+}
 impl ApplicationUi {
+    pub fn latest(&self) -> Self {
+        let mut next = self.clone();
+        next.view = self.deck.view();
+        if next.view.revision != self.view.revision {
+            next.geometry.take();
+            next.pressed_button = None
+        }
+        next
+    }
     pub fn new(deck: Arc<Deck>) -> Self {
         Self {
-            deck,
-            ..Self::default()
+            deck: deck.clone(),
+            view: deck.view(),
+            geometry: Default::default(),
+            status: None,
+            pressed_button: None,
         }
     }
 
@@ -95,7 +113,8 @@ impl ApplicationUi {
     }
 
     pub(crate) fn capture(&self, slot: u8) -> Option<crate::deck::Intent> {
-        self.deck.capture(slot)
+        let intent = self.view.capture(slot)?;
+        (self.deck.capture(slot).as_ref() == Some(&intent)).then_some(intent)
     }
 
     pub(crate) fn hit(&self, width: u16, height: u16, x: u16, y: u16) -> Option<u8> {
@@ -110,7 +129,7 @@ impl ApplicationUi {
         if self.geometry.borrow().size != (width, height) {
             self.geometry.replace(Geometry {
                 size: (width, height),
-                cells: button_grid(width, height, &self.deck),
+                cells: button_grid(width, height, &self.view.page),
             });
         }
         self.geometry.borrow()
@@ -157,7 +176,7 @@ impl ApplicationUi {
         });
         let title_x = TITLE_X.min(width - 1);
 
-        let snapshot = self.deck.snapshot();
+        let snapshot = &self.view.snapshot;
         Some(ApplicationLayout {
             width,
             height,
@@ -172,7 +191,7 @@ impl ApplicationUi {
                 role: TextRole::ApplicationTitle,
                 alignment: HorizontalAlignment::Left,
                 overflow: TextOverflow::Ellipsis,
-                text: if self.deck.builtin {
+                text: if self.view.page.builtin {
                     TITLE_TEXT
                 } else {
                     "PaperSpoon"
@@ -183,8 +202,8 @@ impl ApplicationUi {
                 .cells
                 .iter()
                 .map(|&(id, bounds)| ButtonLayout {
-                    detail: self.deck.detail(id, &snapshot),
-                    app: self.deck.display(id, &snapshot),
+                    detail: self.view.detail(id, snapshot),
+                    app: self.view.page.display(id, snapshot),
                     id,
                     bounds,
                     pressed: self.pressed_button == Some(id),
@@ -193,12 +212,12 @@ impl ApplicationUi {
                         vertical: VerticalTextPlacement::Center,
                         role: TextRole::ButtonLabel,
                         alignment: HorizontalAlignment::Center,
-                        overflow: if self.deck.builtin {
+                        overflow: if self.view.page.builtin {
                             TextOverflow::Clip
                         } else {
                             TextOverflow::Ellipsis
                         },
-                        text: self.deck.label(id),
+                        text: self.view.page.label(id),
                     },
                 })
                 .collect(),
@@ -214,7 +233,7 @@ struct Geometry {
     cells: Vec<(u8, Rect)>,
 }
 
-fn button_grid(width: u16, height: u16, deck: &Deck) -> Vec<(u8, Rect)> {
+fn button_grid(width: u16, height: u16, deck: &crate::deck::Page) -> Vec<(u8, Rect)> {
     let columns = deck.columns;
     let Some(side) = grid_cell_side(width, height, columns, deck.rows) else {
         return Vec::new();

@@ -34,6 +34,21 @@ pub(crate) fn replace_application_frame(
 }
 
 impl FrameSender {
+    pub(crate) fn presented(&self, viewport: (u16, u16)) -> Option<ApplicationUi> {
+        let state = self.state.lock().unwrap();
+        let (target, ui) = state.application_display.as_ref()?;
+        if state.live_active
+            || !matches!(
+                state.authoritative,
+                Some(AuthoritativeFrame::Application { .. })
+            )
+            || viewport != target.viewport()
+            || !self.frame_target(PixelFormat::Mono1).ok()?.is_same(target)
+        {
+            return None;
+        }
+        Some(ui.clone())
+    }
     /// Replay only the current application presentation, including its press feedback.
     /// A cosmetic update never publishes a viewport change to the input tracker.
     pub(crate) fn refresh_deck(&self) -> Result<ApplicationSend, String> {
@@ -88,11 +103,12 @@ impl FrameSender {
         if state.application_renderer.is_none() {
             state.application_renderer = Some(ApplicationRenderer::new()?);
         }
+        let ui = ui.latest();
         let candidate = state
             .application_renderer
             .as_mut()
             .ok_or_else(|| "application renderer initialization was lost".to_string())?
-            .render_bounded(ui, viewport.0, viewport.1)?;
+            .render_bounded(&ui, viewport.0, viewport.1)?;
         if !self.current.is_active() {
             return Ok(ApplicationSend::NoConnection);
         }
@@ -107,6 +123,9 @@ impl FrameSender {
             )
             && state.last_application_frame.as_ref() == Some(&candidate)
         {
+            if let Some((_, presented)) = &mut state.application_display {
+                *presented = ui
+            }
             return Ok(ApplicationSend::Unchanged);
         }
         let display = self.frame_target(PixelFormat::Mono1).ok();

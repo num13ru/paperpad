@@ -1,12 +1,30 @@
 use serde::Deserialize;
 mod icons;
+mod pages;
 mod state;
 pub use icons::Icon;
+use pages::Book;
 pub use state::*;
 use std::sync::Arc;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn page_validation() {
+        Deck::parse(include_str!("../../examples/deck-pages.toml")).unwrap();
+        for invalid in [
+            "pages=[]",
+            "keys=[]\npages=[{id='p'}]",
+            "pages=[{id='p'},{id='p'}]",
+            "pages=[{id='p'}]\ndefault_page='bad'",
+            "pages=[{id='p',keys=[{slot=1,kind='page',label='x',target='bad'}]}]",
+            "profiles=[{bundle_id='x',page='p'},{bundle_id='x',page='p'}]\npages=[{id='p'}]",
+        ] {
+            assert!(
+                Deck::parse(&format!("version=1\ngrid={{columns=2,rows=1}}\n{invalid}")).is_err()
+            );
+        }
+    }
     #[test]
     fn controls_are_strict_and_share_ids() {
         let deck = Deck::parse(include_str!("../../examples/deck-controls.toml")).unwrap();
@@ -70,12 +88,13 @@ mod tests {
             deck.target(2),
             Some(Target::App(_, WhenActive::Hide))
         ));
-        assert_eq!(deck.label(1), "Editor");
+        assert_eq!(deck.view().page.label(1), "Editor");
         let mut state = Snapshot::default();
         state.observe("com.example.Editor", Status::Focused);
         state.busy.insert("com.example.Editor".into());
-        assert_eq!(deck.display(1, &state), deck.display(2, &state));
-        assert_eq!(deck.label(2), "Work");
+        let view = deck.view();
+        assert_eq!(view.page.display(1, &state), view.page.display(2, &state));
+        assert_eq!(view.page.label(2), "Work");
     }
 
     #[cfg(target_os = "macos")]
@@ -88,6 +107,8 @@ mod tests {
         let load = || {
             Deck::load(Some(&path))
                 .unwrap()
+                .view()
+                .page
                 .display(1, &Snapshot::default())
                 .unwrap()
                 .metadata
@@ -128,6 +149,24 @@ use std::{
 struct Config {
     version: u8,
     grid: Grid,
+    keys: Option<Vec<Key>>,
+    pages: Option<Vec<PageConfig>>,
+    default_page: Option<String>,
+    #[serde(default)]
+    profiles: Vec<Profile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profile {
+    bundle_id: String,
+    page: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageConfig {
+    id: String,
     #[serde(default)]
     keys: Vec<Key>,
 }
@@ -142,6 +181,15 @@ struct Grid {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Key {
+    Page {
+        slot: u8,
+        label: String,
+        target: String,
+    },
+    Follow {
+        slot: u8,
+        label: String,
+    },
     Toggle {
         slot: u8,
         id: String,
@@ -179,6 +227,8 @@ pub const MUTE: &str = "audio.output_muted";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
+    Page(String),
+    Follow,
     App(String, WhenActive),
     Action(String),
     Task(String),
@@ -188,6 +238,8 @@ pub enum Target {
 impl Target {
     pub fn id(&self) -> &str {
         match self {
+            Self::Page(id) => id,
+            Self::Follow => "follow",
             Self::App(id, _) | Self::Action(id) | Self::Task(id) => id,
             Self::Mute => MUTE,
         }
@@ -205,6 +257,11 @@ struct Button {
 #[derive(Debug)]
 pub struct Deck {
     state: state::Shared,
+    source: Option<PathBuf>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Page {
     pub(crate) columns: u16,
     pub(crate) rows: u16,
     buttons: BTreeMap<u8, Button>,
@@ -238,17 +295,16 @@ impl Default for Deck {
                 )
             })
             .collect();
-        Self {
+        Self::from_book(Book::single(Page {
             columns: 3,
             rows: 3,
             buttons,
             builtin: true,
-            state: Default::default(),
-        }
+        }))
     }
 }
 
-impl Deck {
+impl Page {
     pub(crate) fn slots(&self) -> impl ExactSizeIterator<Item = u8> + '_ {
         self.buttons.keys().copied()
     }
@@ -256,7 +312,12 @@ impl Deck {
     pub(crate) fn label(&self, slot: u8) -> &str {
         &self.buttons[&slot].label
     }
+}
 
+impl Deck {
+    pub fn source(&self) -> Option<&Path> {
+        self.source.as_deref()
+    }
     pub fn load(explicit: Option<&Path>) -> Result<Self, String> {
         let default = env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -274,6 +335,10 @@ impl Deck {
         fs::read_to_string(path)
             .map_err(|e| e.to_string())
             .and_then(|s| Self::parse_in(&s, path.parent().unwrap_or(Path::new("."))))
+            .map(|mut deck| {
+                deck.source = Some(path.to_owned());
+                deck
+            })
             .map_err(|e| format!("{}: {e}", path.display()))
     }
 
@@ -283,24 +348,47 @@ impl Deck {
 
     fn parse_in(source: &str, dir: &Path) -> Result<Self, String> {
         let config: Config = toml::from_str(source).map_err(|e| e.to_string())?;
-        config.validate(dir)
+        Book::validate(config, dir).map(Self::from_book)
     }
 }
 
-impl Config {
-    fn validate(self, dir: &Path) -> Result<Deck, String> {
-        if self.version != 1 {
-            return Err(format!("unsupported deck version {}", self.version));
-        }
-        let Grid { columns, rows } = self.grid;
+impl PageConfig {
+    fn validate(
+        self,
+        dir: &Path,
+        grid: &Grid,
+        resources: &mut BTreeMap<PathBuf, Option<Arc<Icon>>>,
+    ) -> Result<Page, String> {
+        let Grid { columns, rows } = *grid;
         let count = columns
             .checked_mul(rows)
             .filter(|n| *n > 0)
             .ok_or("grid must contain 1..=255 slots")?;
         let mut buttons = BTreeMap::new();
-        let mut resources = BTreeMap::new();
         for key in self.keys {
             let (slot, button) = match key {
+                Key::Page {
+                    slot,
+                    label,
+                    target,
+                } => (
+                    slot,
+                    Button {
+                        target: Target::Page(target),
+                        label,
+                        icon: None,
+                        automatic_label: false,
+                    },
+                ),
+                Key::Follow { slot, label } => (
+                    slot,
+                    Button {
+                        target: Target::Follow,
+                        label,
+                        icon: None,
+                        automatic_label: false,
+                    },
+                ),
                 Key::Task { slot, id, label } => (
                     slot,
                     Button {
@@ -371,12 +459,11 @@ impl Config {
                 return Err(format!("duplicate, empty or out-of-range slot {slot}"));
             }
         }
-        Ok(Deck {
+        Ok(Page {
             columns: columns.into(),
             rows: rows.into(),
             buttons,
             builtin: false,
-            state: Default::default(),
         })
     }
 }
