@@ -1,10 +1,67 @@
 use super::*;
 
 #[test]
+#[cfg(target_os = "macos")]
+fn local_grant_is_revoked_without_interrupting_a_started_task() {
+    use std::fs;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("tasks.toml");
+    fs::write(
+        &path,
+        r#"version=1
+[[tasks]]
+id="paper.build"
+argv=["/bin/sh","-c","echo started >> runs; sleep 0.3; echo finished >> runs"]
+cwd="."
+timeout_secs=3"#,
+    )
+    .unwrap();
+    let deck = Arc::new(
+        paperspoon::deck::Deck::parse(include_str!("../../examples/deck-controls.toml")).unwrap(),
+    );
+    let service =
+        crate::session::tasks::Tasks::new(deck.clone(), Some(&path), false, true).unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let current = CurrentConnection::default();
+    let (token, _peer) = install_connection(&listener, &current);
+    let target = token.at_viewport((640, 800));
+    service.connect(Some(target.clone()));
+    assert_eq!(service.launch("paper.build"), "locked");
+    service.control('g', Some(&target));
+    assert_eq!(service.launch("paper.build"), "reserved");
+    assert_eq!(service.launch("paper.build"), "busy");
+    let runs = temp.path().join("runs");
+    for _ in 0..100 {
+        if runs.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10))
+    }
+    assert!(runs.exists());
+    deck.publish(0, &Default::default());
+    let (other, _peer2) = install_connection(&listener, &current);
+    service.connect(Some(other.at_viewport((640, 800))));
+    service.control('g', Some(&target));
+    assert_eq!(service.launch("paper.build"), "locked");
+    std::thread::sleep(Duration::from_millis(600));
+    service.shutdown();
+    assert_eq!(fs::read_to_string(runs).unwrap(), "started\nfinished\n");
+    let ui = ApplicationUi::new(deck);
+    assert!(
+        ui.layout(640, 800).unwrap().buttons[2]
+            .detail
+            .as_ref()
+            .unwrap()
+            .contains("OK")
+    );
+}
+
+#[test]
 fn cosmetic_refresh_preserves_contact_and_respects_mode_and_connection() {
     use paperspoon::deck::{Deck, Snapshot, Status};
     let deck = Arc::new(Deck::parse(include_str!("../../examples/deck.toml")).unwrap());
     let mut ui = ApplicationUi::new(deck.clone());
+    deck.publish(1, &Snapshot::default());
     let mut input = ApplicationInput::default();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let current = CurrentConnection::default();
@@ -334,6 +391,7 @@ fn pointer_visual_transitions_send_pressed_then_restored_frames() {
         Some(paperspoon::application_input::ApplicationActivation {
             button_id: 1,
             action_id: "media.play_pause".into(),
+            intent: paperspoon::deck::Deck::default().capture(1).unwrap(),
         })
     );
     assert_eq!(released.pressed_button, None);

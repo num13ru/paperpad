@@ -78,7 +78,16 @@ impl ApplicationRenderer {
                 );
                 Mono1Pixel::Black
             };
-            if let Some(app) = &button.app {
+            if let Some(detail) = &button.detail
+                && button.bounds.height >= 90
+            {
+                let mut run = button.label;
+                run.area.height /= 2;
+                self.draw_text(canvas, layout, run, label_color)?;
+                run.area.y += run.area.height;
+                run.text = detail;
+                self.draw_text(canvas, layout, run, label_color)?;
+            } else if let Some(app) = &button.app {
                 self.draw_app(canvas, layout, button.label, label_color, app)?;
             } else {
                 self.draw_text(canvas, layout, button.label, label_color)?;

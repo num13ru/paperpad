@@ -8,6 +8,22 @@ use std::sync::Arc;
 mod tests {
     use super::*;
     #[test]
+    fn controls_are_strict_and_share_ids() {
+        let deck = Deck::parse(include_str!("../../examples/deck-controls.toml")).unwrap();
+        assert_eq!(deck.target(2), deck.target(5));
+        for key in [
+            "kind='task',id='build',argv=['bad']",
+            "kind='toggle',id='unsupported'",
+        ] {
+            assert!(
+                Deck::parse(&format!(
+                    "version=1\ngrid={{columns=1,rows=1}}\nkeys=[{{slot=1,label='test',{key}}}]"
+                ))
+                .is_err()
+            );
+        }
+    }
+    #[test]
     fn invalid_config() {
         for grid in ["0,rows=1", "16,rows=16", "1,rows=256", "1,rows=1,extra=0"] {
             assert!(Deck::parse(&format!("version=1\ngrid={{columns={grid}}}")).is_err());
@@ -46,8 +62,14 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(deck.bundles().len(), 1);
-        assert_eq!(deck.target(1).unwrap().1, Some(WhenActive::Keep));
-        assert_eq!(deck.target(2).unwrap().1, Some(WhenActive::Hide));
+        assert!(matches!(
+            deck.target(1),
+            Some(Target::App(_, WhenActive::Keep))
+        ));
+        assert!(matches!(
+            deck.target(2),
+            Some(Target::App(_, WhenActive::Hide))
+        ));
         assert_eq!(deck.label(1), "Editor");
         let mut state = Snapshot::default();
         state.observe("com.example.Editor", Status::Focused);
@@ -120,6 +142,16 @@ struct Grid {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Key {
+    Toggle {
+        slot: u8,
+        id: String,
+        label: String,
+    },
+    Task {
+        slot: u8,
+        id: String,
+        label: String,
+    },
     Action {
         slot: u8,
         id: String,
@@ -143,12 +175,30 @@ pub enum WhenActive {
     Hide,
 }
 
+pub const MUTE: &str = "audio.output_muted";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    App(String, WhenActive),
+    Action(String),
+    Task(String),
+    Mute,
+}
+
+impl Target {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::App(id, _) | Self::Action(id) | Self::Task(id) => id,
+            Self::Mute => MUTE,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Button {
     icon: Option<Arc<Icon>>,
     automatic_label: bool,
-    app: Option<WhenActive>,
-    pub id: String,
+    target: Target,
     pub label: String,
 }
 
@@ -180,10 +230,9 @@ impl Default for Deck {
                 (
                     slot,
                     Button {
-                        app: None,
+                        target: Target::Action(id.into()),
                         automatic_label: false,
                         icon: None,
-                        id: id.into(),
                         label: slot.to_string(),
                     },
                 )
@@ -252,14 +301,34 @@ impl Config {
         let mut resources = BTreeMap::new();
         for key in self.keys {
             let (slot, button) = match key {
-                Key::Action { slot, id, label } => (
+                Key::Task { slot, id, label } => (
                     slot,
                     Button {
-                        id,
+                        target: Target::Task(id),
                         label,
                         automatic_label: false,
                         icon: None,
-                        app: None,
+                    },
+                ),
+                Key::Toggle { slot, id, label } if id == MUTE => (
+                    slot,
+                    Button {
+                        target: Target::Mute,
+                        label,
+                        automatic_label: false,
+                        icon: None,
+                    },
+                ),
+                Key::Toggle { slot, .. } => {
+                    return Err(format!("unsupported toggle at slot {slot}"));
+                }
+                Key::Action { slot, id, label } => (
+                    slot,
+                    Button {
+                        target: Target::Action(id),
+                        label,
+                        automatic_label: false,
+                        icon: None,
                     },
                 ),
                 Key::App {
@@ -281,16 +350,15 @@ impl Config {
                         label: label.unwrap_or_else(|| {
                             bundle_id.rsplit('.').next().unwrap_or_default().into()
                         }),
-                        id: bundle_id,
-                        app: Some(when_active),
+                        target: Target::App(bundle_id, when_active),
                     },
                 ),
             };
             // Only URL-unreserved ASCII. Trace query values are integers.
-            if button.id.is_empty()
-                || button.id.len() > 255
-                || !button
-                    .id
+            let id = button.target.id();
+            if id.is_empty()
+                || id.len() > 255
+                || !id
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
             {

@@ -5,6 +5,7 @@ use paper_protocol::{V2Pointer, V2PointerPhase};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ApplicationActivation {
+    pub intent: crate::deck::Intent,
     pub button_id: u8,
     pub action_id: String,
 }
@@ -27,6 +28,7 @@ enum ContactState {
 /// Tracks one remote primary contact against the last host-rendered UI frame.
 #[derive(Debug, Default)]
 pub struct ApplicationInput {
+    armed: Option<crate::deck::Intent>,
     armed_deck: std::sync::Weak<crate::deck::Deck>,
     viewport: Option<(u16, u16)>,
     contact: ContactState,
@@ -42,6 +44,7 @@ impl ApplicationInput {
     pub fn set_viewport(&mut self, ui: &mut ApplicationUi, viewport: Option<(u16, u16)>) -> bool {
         self.viewport = viewport.filter(|(width, height)| *width > 0 && *height > 0);
         self.contact = ContactState::Idle;
+        self.armed = None;
         ui.set_pressed_button(None)
     }
 
@@ -62,6 +65,7 @@ impl ApplicationInput {
         let activation = match pointer.phase() {
             V2PointerPhase::Down => {
                 self.armed_deck = ui.revision();
+                self.armed = hit.and_then(|slot| ui.capture(slot));
                 self.contact = match self.contact {
                     ContactState::Idle => hit
                         .map(ContactState::Armed)
@@ -75,12 +79,17 @@ impl ApplicationInput {
                     (ContactState::Armed(armed_id), Some(released_id))
                         if armed_id == released_id =>
                     {
-                        ui.resolve(&self.armed_deck, armed_id).map(|action_id| {
-                            ApplicationActivation {
+                        self.armed
+                            .take()
+                            .filter(|intent| {
+                                self.armed_deck.ptr_eq(&ui.revision())
+                                    && ui.capture(armed_id).as_ref() == Some(intent)
+                            })
+                            .map(|intent| ApplicationActivation {
                                 button_id: armed_id,
-                                action_id,
-                            }
-                        })
+                                action_id: intent.target.id().into(),
+                                intent,
+                            })
                     }
                     _ => None,
                 };
@@ -103,6 +112,36 @@ impl ApplicationInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mute_hold_cancels_on_device_switch() {
+        use crate::deck::{Audio, Deck, Snapshot};
+        let deck = std::sync::Arc::new(
+            Deck::parse(include_str!("../../examples/deck-controls.toml")).unwrap(),
+        );
+        let mut ui = ApplicationUi::new(deck.clone());
+        let mut input = tracker(&mut ui);
+        for uid in ["speaker", "headset"] {
+            let snapshot = Snapshot {
+                audio: Audio::Known {
+                    uid: uid.into(),
+                    muted: uid == "headset",
+                },
+                ..Default::default()
+            };
+            deck.publish(1, &snapshot);
+            let layout = ui.layout(1272, 1624).unwrap();
+            assert_eq!(layout.buttons[1].detail, layout.buttons[3].detail);
+            if uid == "speaker" {
+                input.handle_pointer(&mut ui, pointer(V2PointerPhase::Down, 500, 140));
+            }
+        }
+        assert!(
+            input
+                .handle_pointer(&mut ui, pointer(V2PointerPhase::Up, 500, 140))
+                .activation
+                .is_none()
+        );
+    }
 
     const VIEWPORT: (u16, u16) = (1272, 1624);
 
@@ -152,6 +191,7 @@ mod tests {
                 ApplicationInputResult {
                     activation: Some(ApplicationActivation {
                         button_id: button.id,
+                        intent: ui.capture(button.id).unwrap(),
                         action_id: action_id.into(),
                     }),
                     pressed_button: None,

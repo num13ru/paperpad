@@ -1,6 +1,6 @@
 use super::Engine;
 use paperspoon::{
-    deck::{Event, Status},
+    deck::{Audio, Event, MUTE, Status},
     operator_log,
 };
 use serde::Deserialize;
@@ -122,6 +122,8 @@ impl Drop for Server {
         {
             let _ = fs::remove_file(&self.path);
         }
+        // A concurrent child can briefly inherit the descriptor before exec.
+        let _ = self._lock.unlock();
     }
 }
 
@@ -136,7 +138,16 @@ struct Message {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Body {
+    #[serde(rename = "toggle.state")]
+    Toggle {
+        seq: u64,
+        audio: Audio,
+    },
     Snapshot {
+        #[serde(default)]
+        capabilities: Vec<String>,
+        #[serde(default)]
+        audio: Audio,
         #[serde(default)]
         metadata: BTreeMap<String, Resource>,
         seq: u64,
@@ -201,10 +212,12 @@ fn session(
     stream.set_read_timeout(Some(Duration::from_millis(30)))?;
     stream.set_write_timeout(Some(Duration::from_millis(500)))?;
     let (generation, ids) = engine.subscribe();
+    let mut audio_enabled = false;
+    let capabilities = engine.capabilities();
     send(
         &mut stream,
         generation,
-        json!({"type":"subscribe","bundle_ids":ids}),
+        json!({"type":"subscribe","bundle_ids":ids,"capabilities":capabilities}),
     )?;
     let mut seq = None;
     let mut line = Vec::new();
@@ -247,6 +260,8 @@ fn session(
             }
             match msg.body {
                 Body::Snapshot {
+                    capabilities: offered,
+                    audio,
                     seq: s,
                     apps,
                     metadata,
@@ -265,10 +280,25 @@ fn session(
                         .map(|(id, resource)| (id, resource.load(cache.as_deref())))
                         .collect();
                     engine.snapshot.apps = apps;
+                    audio_enabled =
+                        capabilities.contains(&MUTE) && offered.iter().any(|id| id == MUTE);
+                    engine.snapshot.audio = if audio_enabled {
+                        audio
+                    } else {
+                        Audio::Unsupported
+                    };
                     engine.observed();
                     seq = Some(s);
                 }
                 _ if seq.is_none() => return Err(io::Error::other("expected full snapshot")),
+                Body::Toggle { seq: s, audio } if audio_enabled => {
+                    if Some(s) <= seq {
+                        continue;
+                    }
+                    seq = Some(s);
+                    engine.snapshot.audio = audio;
+                    engine.observed();
+                }
                 Body::State {
                     seq: s,
                     bundle_id,
@@ -301,11 +331,12 @@ fn session(
             }
             for event in rx.try_iter().take(32) {
                 if enabled && let Some(command) = engine.command(event) {
-                    send(
-                        &mut stream,
-                        generation,
-                        json!({"type":"command","request_id":command.id,"op":command.op,"target":command.target}),
-                    )?;
+                    let mut msg = json!({"type":"command","request_id":command.id,"op":command.op,"target":command.target});
+                    if let Some((uid, desired)) = command.audio {
+                        msg["uid"] = json!(uid);
+                        msg["desired"] = json!(desired);
+                    }
+                    send(&mut stream, generation, msg)?;
                 }
             }
             engine.publish(true);

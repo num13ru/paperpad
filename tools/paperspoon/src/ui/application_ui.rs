@@ -54,6 +54,7 @@ pub struct TextRun<'a> {
 /// One host-owned application button. Exit is intentionally not represented.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ButtonLayout<'a> {
+    pub detail: Option<String>,
     pub app: Option<crate::deck::AppDisplay>,
     pub id: u8,
     pub bounds: Rect,
@@ -93,11 +94,8 @@ impl ApplicationUi {
         Arc::downgrade(&self.deck)
     }
 
-    pub(crate) fn resolve(&self, revision: &std::sync::Weak<Deck>, slot: u8) -> Option<String> {
-        if !revision.ptr_eq(&self.revision()) {
-            return None;
-        }
-        Some(self.deck.target(slot)?.0.to_owned())
+    pub(crate) fn capture(&self, slot: u8) -> Option<crate::deck::Intent> {
+        self.deck.capture(slot)
     }
 
     pub(crate) fn hit(&self, width: u16, height: u16, x: u16, y: u16) -> Option<u8> {
@@ -185,6 +183,7 @@ impl ApplicationUi {
                 .cells
                 .iter()
                 .map(|&(id, bounds)| ButtonLayout {
+                    detail: self.deck.detail(id, &snapshot),
                     app: self.deck.display(id, &snapshot),
                     id,
                     bounds,

@@ -1,4 +1,4 @@
-use super::{Deck, WhenActive};
+use super::{Deck, MUTE, Target};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,6 +19,7 @@ pub enum Status {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
+    pub audio: Audio,
     pub metadata: BTreeMap<String, Metadata>,
     pub busy: BTreeSet<String>,
     pub failed: BTreeSet<String>,
@@ -52,9 +53,29 @@ impl Snapshot {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Audio {
+    #[default]
+    Unknown,
+    Unsupported,
+    Known {
+        uid: String,
+        muted: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Intent {
+    pub target: Target,
+    pub generation: u64,
+    pub audio: Audio,
+    pub revision: u64,
+}
+
 #[derive(Debug)]
 pub enum Event {
-    Tap { generation: u64, slot: u8 },
+    Tap(Intent),
     Fake(u8),
 }
 
@@ -63,6 +84,8 @@ pub(super) struct Shared(Mutex<Display>);
 
 #[derive(Debug, Default)]
 struct Display {
+    tasks: BTreeMap<String, String>,
+    wake: Option<SyncSender<()>>,
     generation: u64,
     snapshot: Arc<Snapshot>,
     events: Option<SyncSender<Event>>,
@@ -71,8 +94,9 @@ struct Display {
 impl Deck {
     pub(crate) fn display(&self, slot: u8, snapshot: &Snapshot) -> Option<AppDisplay> {
         let button = self.buttons.get(&slot)?;
-        button.app?;
-        let id = &button.id;
+        let Target::App(id, _) = &button.target else {
+            return None;
+        };
         let mut metadata = snapshot.metadata.get(id).cloned().unwrap_or_default();
         if !button.automatic_label {
             metadata.name = None
@@ -91,13 +115,95 @@ impl Deck {
     pub fn bundles(&self) -> BTreeSet<String> {
         self.buttons
             .values()
-            .filter(|b| b.app.is_some())
-            .map(|b| b.id.clone())
+            .filter_map(|b| {
+                if let Target::App(id, _) = &b.target {
+                    Some(id.clone())
+                } else {
+                    None
+                }
+            })
             .collect()
     }
 
-    pub fn target(&self, slot: u8) -> Option<(&str, Option<WhenActive>)> {
-        self.buttons.get(&slot).map(|b| (b.id.as_str(), b.app))
+    pub fn target(&self, slot: u8) -> Option<&Target> {
+        self.buttons.get(&slot).map(|b| &b.target)
+    }
+
+    pub fn audio_enabled(&self) -> bool {
+        self.buttons.values().any(|b| b.target == Target::Mute)
+    }
+    pub fn task_ids(&self) -> BTreeSet<String> {
+        self.buttons
+            .values()
+            .filter_map(|b| {
+                if let Target::Task(id) = &b.target {
+                    Some(id.clone())
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+    pub fn set_wake(&self, wake: SyncSender<()>) {
+        self.state.0.lock().unwrap().wake = Some(wake)
+    }
+    pub fn task_status(&self, id: &str, status: String) {
+        let mut state = self.state.0.lock().unwrap();
+        state.tasks.insert(id.into(), status);
+        if let Some(tx) = &state.wake {
+            let _ = tx.try_send(());
+        }
+    }
+    pub(crate) fn detail(&self, slot: u8, snapshot: &Snapshot) -> Option<String> {
+        match self.target(slot)? {
+            Target::Task(id) => Some(
+                self.state
+                    .0
+                    .lock()
+                    .unwrap()
+                    .tasks
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| "Locked".into()),
+            ),
+            Target::Mute => {
+                let mark = match snapshot.audio {
+                    Audio::Known { muted: true, .. } => "[x] Muted",
+                    Audio::Known { muted: false, .. } => "[ ] Sound",
+                    Audio::Unsupported => "N/A",
+                    Audio::Unknown => "?",
+                };
+                let suffix = if snapshot.busy.contains(MUTE) {
+                    " ..."
+                } else if snapshot.failed.contains(MUTE) {
+                    " !"
+                } else {
+                    ""
+                };
+                Some(format!("{mark}{suffix}"))
+            }
+            _ => None,
+        }
+    }
+    pub fn capture(&self, slot: u8) -> Option<Intent> {
+        let target = self.target(slot)?.clone();
+        let state = self.state.0.lock().unwrap();
+        let audio = if target == Target::Mute {
+            if state.snapshot.busy.contains(MUTE)
+                || !matches!(state.snapshot.audio, Audio::Known { .. })
+            {
+                return None;
+            }
+            state.snapshot.audio.clone()
+        } else {
+            Audio::Unknown
+        };
+        Some(Intent {
+            target,
+            generation: state.generation,
+            audio,
+            revision: 0,
+        })
     }
 
     pub fn attach(&self, tx: SyncSender<Event>) {
@@ -119,16 +225,22 @@ impl Deck {
     }
 
     pub fn tap(&self, slot: u8) -> &'static str {
+        let Some(intent) = self.capture(slot) else {
+            return "unavailable";
+        };
+        self.enqueue(intent)
+    }
+
+    pub fn enqueue(&self, intent: Intent) -> &'static str {
         let state = self.state.0.lock().unwrap();
-        if state.generation == 0 {
+        if state.generation == 0 || state.generation != intent.generation {
             return "offline";
         }
-        match state.events.as_ref().map(|tx| {
-            tx.try_send(Event::Tap {
-                generation: state.generation,
-                slot,
-            })
-        }) {
+        match state
+            .events
+            .as_ref()
+            .map(|tx| tx.try_send(Event::Tap(intent)))
+        {
             Some(Ok(())) => "queued",
             _ => "unavailable",
         }

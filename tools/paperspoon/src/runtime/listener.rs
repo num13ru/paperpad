@@ -101,6 +101,9 @@ pub(crate) fn run_listener(
             viewport: (hello.viewport_width(), hello.viewport_height()),
             rendered: None,
         };
+        options
+            .tasks
+            .connect(Some(connection_token.at_viewport(session.viewport)));
         session.render_hello(hello);
         session.receive(
             reader,
@@ -110,6 +113,7 @@ pub(crate) fn run_listener(
             &connection_token,
             &tracked,
         );
+        options.tasks.connect(None);
         current.clear_if_current(&connection_token);
         live.connection_changed();
         operator_log::info!("disconnected: {peer}");
@@ -417,10 +421,12 @@ fn dispatch_action(
         ),
     );
     use crate::options::DeckProvider;
-    let dispatch = if !options.forward_url && options.provider != DeckProvider::Fake {
+    let dispatch = if let paperspoon::deck::Target::Task(id) = &activation.intent.target {
+        options.tasks.launch(id)
+    } else if !options.forward_url && options.provider != DeckProvider::Fake {
         "disabled"
     } else if options.provider != DeckProvider::Url {
-        options.deck.tap(activation.button_id)
+        options.deck.enqueue(activation.intent)
     } else {
         let invoke_started = latency::stamp();
         latency::record_at(
