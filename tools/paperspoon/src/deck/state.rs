@@ -69,8 +69,23 @@ pub enum Audio {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Panel {
+    pub track: Option<(String, u64)>,
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    pub progress: Option<u16>,
+    pub art: Option<Arc<super::Icon>>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaTap {
+    pub track: (String, u64),
+    pub seek: Option<u16>,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Intent {
+    pub media: Option<MediaTap>,
     pub target: Target,
     pub generation: u64,
     pub audio: Audio,
@@ -88,6 +103,7 @@ pub(super) struct Shared(Mutex<Display>);
 
 #[derive(Debug)]
 struct Display {
+    panel: Arc<Panel>,
     nav: Navigation,
     tasks: BTreeMap<String, String>,
     wake: Option<SyncSender<()>>,
@@ -123,6 +139,7 @@ impl Page {
 }
 #[derive(Clone, Debug)]
 pub(crate) struct View {
+    pub panel: Arc<Panel>,
     pub page: Arc<Page>,
     pub snapshot: Arc<Snapshot>,
     pub revision: u64,
@@ -141,6 +158,7 @@ impl Deck {
         Self {
             source: None,
             state: Shared(Mutex::new(Display {
+                panel: Default::default(),
                 nav: Navigation::new(book),
                 generation: 0,
                 tasks: Default::default(),
@@ -153,11 +171,19 @@ impl Deck {
     pub(crate) fn view(&self) -> View {
         let s = self.state.0.lock().unwrap();
         View {
+            panel: s.panel.clone(),
             page: s.nav.page(),
             snapshot: s.snapshot.clone(),
             revision: s.nav.revision,
             generation: s.generation,
             tasks: s.tasks.clone(),
+        }
+    }
+    pub fn player(&self, panel: Panel) {
+        let mut s = self.state.0.lock().unwrap();
+        if *s.panel != panel {
+            s.panel = Arc::new(panel);
+            s.wake()
         }
     }
     pub fn revision(&self) -> u64 {
@@ -263,8 +289,19 @@ impl View {
         } else {
             Audio::Unknown
         };
-        let local = matches!(target, Target::Page(_) | Target::Follow | Target::Task(_));
+        let local = matches!(
+            target,
+            Target::Page(_) | Target::Follow | Target::Task(_) | Target::Player
+        );
         Some(Intent {
+            media: if target == Target::Player {
+                Some(MediaTap {
+                    track: self.panel.track.clone()?,
+                    seek: None,
+                })
+            } else {
+                None
+            },
             target,
             generation: if local { 0 } else { state.generation },
             audio,
@@ -324,13 +361,14 @@ impl Deck {
         {
             return "offline";
         }
-        match state
+        if state
             .events
             .as_ref()
-            .map(|tx| tx.try_send(Event::Tap(intent)))
+            .is_some_and(|tx| tx.try_send(Event::Tap(intent)).is_ok())
         {
-            Some(Ok(())) => "queued",
-            _ => "unavailable",
+            "queued"
+        } else {
+            "unavailable"
         }
     }
 }

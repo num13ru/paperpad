@@ -65,9 +65,10 @@ impl ApplicationInput {
         let activation = match pointer.phase() {
             V2PointerPhase::Down => {
                 self.armed_deck = ui.revision();
-                self.armed = hit.and_then(|slot| ui.capture(slot));
+                self.armed = hit.and_then(|slot| ui.at(slot, pointer.x(), pointer.y(), false));
                 self.contact = match self.contact {
                     ContactState::Idle => hit
+                        .filter(|_| self.armed.is_some())
                         .map(ContactState::Armed)
                         .unwrap_or(ContactState::Cancelled),
                     ContactState::Armed(_) | ContactState::Cancelled => ContactState::Cancelled,
@@ -83,8 +84,10 @@ impl ApplicationInput {
                             .take()
                             .filter(|intent| {
                                 self.armed_deck.ptr_eq(&ui.revision())
-                                    && ui.capture(armed_id).as_ref() == Some(intent)
+                                    && ui.at(armed_id, pointer.x(), pointer.y(), false).as_ref()
+                                        == Some(intent)
                             })
+                            .and_then(|_| ui.at(armed_id, pointer.x(), pointer.y(), true))
                             .map(|intent| ApplicationActivation {
                                 button_id: armed_id,
                                 action_id: intent.target.id().into(),
@@ -156,6 +159,55 @@ mod tests {
         input
     }
 
+    #[test]
+    fn player_controls_are_track_scoped() {
+        use crate::deck::{Deck, Panel};
+        let deck = std::sync::Arc::new(
+            Deck::parse(include_str!("../../examples/deck-workspace.toml")).unwrap(),
+        );
+        deck.navigate(0, Some("music"));
+        let mut panel = Panel {
+            track: Some(("song".into(), 1)),
+            progress: Some(0),
+            ..Default::default()
+        };
+        deck.player(panel.clone());
+        let mut ui = ApplicationUi::new(deck.clone());
+        let mut input = tracker(&mut ui);
+        let layout = ui.layout(1272, 1624).unwrap();
+        let bar = layout.buttons[0].player.as_ref().unwrap().seek.unwrap();
+        let right = bar.x + bar.width - 1;
+        let down = pointer(V2PointerPhase::Down, bar.x, bar.y);
+        for (x, value) in [(right, 65535), (bar.x, 0)] {
+            input.handle_pointer(&mut ui, down);
+            let up = pointer(V2PointerPhase::Up, x, bar.y);
+            let tap = input.handle_pointer(&mut ui, up).activation.unwrap();
+            assert_eq!(tap.intent.media.unwrap().seek, Some(value));
+            assert!(input.handle_pointer(&mut ui, up).activation.is_none());
+        }
+        input.handle_pointer(&mut ui, down);
+        panel.track = Some(("next".into(), 2));
+        deck.player(panel.clone());
+        ui = ui.latest();
+        assert!(
+            input
+                .handle_pointer(&mut ui, pointer(V2PointerPhase::Up, right, bar.y))
+                .activation
+                .is_none()
+        );
+        input.handle_pointer(&mut ui, pointer(V2PointerPhase::Down, 60, 960));
+        panel.progress = Some(300);
+        deck.player(panel);
+        ui = ui.latest();
+        assert_eq!(
+            input
+                .handle_pointer(&mut ui, pointer(V2PointerPhase::Up, 60, 960))
+                .activation
+                .unwrap()
+                .action_id,
+            "home"
+        );
+    }
     #[test]
     fn held_slot_follows_only_cosmetic_reloads() {
         use crate::deck::Deck;

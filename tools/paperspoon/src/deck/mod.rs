@@ -10,6 +10,27 @@ use std::sync::Arc;
 mod tests {
     use super::*;
     #[test]
+    fn spans() {
+        Deck::parse(include_str!("../../examples/deck-workspace.toml")).unwrap();
+        let parse = |slot, cols, rows, extra: &str| {
+            Deck::parse(&format!(
+                "version=1\ngrid={{columns=3,rows=3}}\nkeys=[{{kind='widget',id='now_playing',slot={slot},col_span={cols},row_span={rows}}}{extra}]"
+            ))
+        };
+        for (slot, c, r) in [
+            (1, 0, 1),
+            (1, 1, 0),
+            (3, 2, 1),
+            (9, 1, 2),
+            (2, 255, 1),
+            (1, 1, 256),
+        ] {
+            assert!(parse(slot, c, r, "").is_err())
+        }
+        let e = parse(1, 3, 2, ",{kind='follow',label='x',slot=5}").unwrap_err();
+        assert!(e.contains("home") && e.contains('1') && e.contains('5'));
+    }
+    #[test]
     fn page_validation() {
         Deck::parse(include_str!("../../examples/deck-pages.toml")).unwrap();
         for invalid in [
@@ -149,7 +170,7 @@ use std::{
 struct Config {
     version: u8,
     grid: Grid,
-    keys: Option<Vec<Key>>,
+    keys: Option<Vec<Placement>>,
     pages: Option<Vec<PageConfig>>,
     default_page: Option<String>,
     #[serde(default)]
@@ -168,7 +189,7 @@ struct Profile {
 struct PageConfig {
     id: String,
     #[serde(default)]
-    keys: Vec<Key>,
+    keys: Vec<Placement>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -179,8 +200,24 @@ struct Grid {
 }
 
 #[derive(Debug, Deserialize)]
+struct Placement {
+    #[serde(default = "one")]
+    col_span: u8,
+    #[serde(default = "one")]
+    row_span: u8,
+    #[serde(flatten)]
+    key: Key,
+}
+fn one() -> u8 {
+    1
+}
+#[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Key {
+    Widget {
+        slot: u8,
+        id: String,
+    },
     Page {
         slot: u8,
         label: String,
@@ -227,6 +264,7 @@ pub const MUTE: &str = "audio.output_muted";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
+    Player,
     Page(String),
     Follow,
     App(String, WhenActive),
@@ -238,6 +276,7 @@ pub enum Target {
 impl Target {
     pub fn id(&self) -> &str {
         match self {
+            Self::Player => "now_playing",
             Self::Page(id) => id,
             Self::Follow => "follow",
             Self::App(id, _) | Self::Action(id) | Self::Task(id) => id,
@@ -262,6 +301,7 @@ pub struct Deck {
 
 #[derive(Debug)]
 pub(crate) struct Page {
+    spans: BTreeMap<u8, (u16, u16)>,
     pub(crate) columns: u16,
     pub(crate) rows: u16,
     buttons: BTreeMap<u8, Button>,
@@ -300,11 +340,15 @@ impl Default for Deck {
             rows: 3,
             buttons,
             builtin: true,
+            spans: Default::default(),
         }))
     }
 }
 
 impl Page {
+    pub(crate) fn span(&self, id: u8) -> (u16, u16) {
+        self.spans.get(&id).copied().unwrap_or((1, 1))
+    }
     pub(crate) fn slots(&self) -> impl ExactSizeIterator<Item = u8> + '_ {
         self.buttons.keys().copied()
     }
@@ -365,8 +409,29 @@ impl PageConfig {
             .filter(|n| *n > 0)
             .ok_or("grid must contain 1..=255 slots")?;
         let mut buttons = BTreeMap::new();
-        for key in self.keys {
+        let mut spans = BTreeMap::new();
+        let mut occupied = [0u8; 256];
+        for Placement {
+            col_span,
+            row_span,
+            key,
+        } in self.keys
+        {
             let (slot, button) = match key {
+                Key::Widget { slot, id } => {
+                    if id != "now_playing" {
+                        return Err(format!("unsupported widget at slot {slot}"));
+                    }
+                    (
+                        slot,
+                        Button {
+                            target: Target::Player,
+                            label: "Now Playing".into(),
+                            icon: None,
+                            automatic_label: false,
+                        },
+                    )
+                }
                 Key::Page {
                     slot,
                     label,
@@ -452,14 +517,32 @@ impl PageConfig {
             {
                 return Err(format!("invalid identifier at slot {slot}"));
             }
-            if button.label.trim().is_empty()
-                || !(1..=count).contains(&slot)
-                || buttons.insert(slot, button).is_some()
-            {
+            if button.label.trim().is_empty() || !(1..=count).contains(&slot) {
                 return Err(format!("duplicate, empty or out-of-range slot {slot}"));
             }
+            let x = (slot - 1) % columns;
+            let y = (slot - 1) / columns;
+            if col_span == 0
+                || row_span == 0
+                || x.checked_add(col_span).is_none_or(|end| end > columns)
+                || y.checked_add(row_span).is_none_or(|end| end > rows)
+            {
+                return Err(format!("invalid span at slot {slot}"));
+            }
+            for row in y..y + row_span {
+                for col in x..x + col_span {
+                    let anchor = &mut occupied[usize::from(row * columns + col)];
+                    if *anchor != 0 {
+                        return Err(format!("overlap between slots {anchor} and {slot}"));
+                    }
+                    *anchor = slot;
+                }
+            }
+            spans.insert(slot, (col_span.into(), row_span.into()));
+            buttons.insert(slot, button);
         }
         Ok(Page {
+            spans,
             columns: columns.into(),
             rows: rows.into(),
             buttons,

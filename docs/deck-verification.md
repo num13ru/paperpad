@@ -21,3 +21,29 @@ navigation, held and queued actions, rename saves, malformed input, recovery
 and subscription epochs. A macOS concurrent fork exposed a transient live
 listener in the stale-socket fixture. The test now verifies its precondition.
 No live foreground switch or physical display timing was measured.
+
+## M6
+
+184 PaperSpoon tests passed, including display replacement across embedded
+playback, full-screen and video, grant revocation after resizing a task,
+and completion across navigation and provider loss. The workspace checks,
+format check, deslop-please and static ARMv7 build verification also passed.
+The unchanged Kindle build warned about an unused method and a function
+cast to an integer.
+
+An isolated loopback test used the real PaperSpoon listener and PaperView
+v2 connection, decoder and PNG exporter at 1272×1624 with both fake flags
+and forwarding disabled. Three clients on separate listeners counted wire
+bytes for 60 seconds each after the initial frames had settled.
+
+| State | Frames | Bytes |
+| --- | ---: | ---: |
+| Music playing | 57 | 14,719,908 |
+| Music paused | 0 | 0 |
+| Home with playback hidden | 0 | 0 |
+
+A fourth client exported source frames. The log showed two seeks, to
+0.335 s and 179.830 s, no third seek across a track change during a hold,
+one play/pause and a byte-identical Home PNG on return. This exercised the headless PaperView
+path. The native window, real Apple Music controls, live mute writes and
+Kindle acceptance remain unverified.

@@ -58,6 +58,118 @@ timeout_secs=3"#,
 }
 
 #[test]
+fn embedded_session_survives_display_ownership_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let deck = Arc::new(
+        paperspoon::deck::Deck::parse(include_str!("../../examples/deck-workspace.toml")).unwrap(),
+    );
+    deck.navigate(0, Some("music"));
+    let ui = ApplicationUi::new(deck.clone());
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let current = CurrentConnection::default();
+    let size = (320, 480);
+    let formats = V2PixelFormats::MONO1.with(PixelFormat::Gray8);
+    let (_, mut peer) = install_hello_connection(&listener, &current, formats, size);
+    let frames = FrameSender::new(current.clone());
+    let ApplicationSend::Sent(sent) = frames.send_application(&ui, size).unwrap() else {
+        panic!()
+    };
+    read_sent_frame(&mut peer, sent);
+    let live = LiveNowPlaying::new(
+        frames.clone(),
+        ProviderKind::Fake,
+        Duration::from_secs(1),
+        temp.path().join("live").display().to_string(),
+    )
+    .forwarding(false);
+    let mut projection = crate::live_now_playing::Projection::default();
+    live.update_widget(&mut projection, &deck);
+    assert!(live.status().contains("deck"));
+    let (target, revision) = frames.player_target().unwrap();
+    live.start().unwrap();
+    assert!(frames.player_target().is_none());
+    assert!(matches!(
+        frames.refresh_deck(),
+        Ok(ApplicationSend::Unchanged)
+    ));
+    assert!(live.stop());
+    assert!(live.status().contains("deck"));
+    let video = paper_protocol::Mono1Frame::new(320, 480, vec![0; 320 * 480 / 8]).unwrap();
+    frames.send_video_frame(&video, &target).unwrap().unwrap();
+    assert!(frames.player_target().is_none());
+    assert!(matches!(
+        frames.feedback(&ui, size),
+        Ok(ApplicationSend::Unchanged)
+    ));
+    deck.navigate(revision, Some("home"));
+    let (_, mut replacement) = install_hello_connection(&listener, &current, formats, size);
+    assert!(frames.presented(size).is_none());
+    let ApplicationSend::Sent(sent) = frames.send_application(&ui, size).unwrap() else {
+        panic!()
+    };
+    read_sent_frame(&mut replacement, sent);
+    assert!(frames.player_target().is_none());
+    assert_eq!(
+        frames
+            .presented(size)
+            .unwrap()
+            .layout(320, 480)
+            .unwrap()
+            .buttons
+            .len(),
+        8
+    );
+    live.shutdown();
+}
+
+#[test]
+fn build_survives_navigation_and_provider_loss_but_remap_revokes_grant() {
+    use paperspoon::deck::Deck;
+    let source = include_str!("../../examples/deck-workspace.toml");
+    let deck = Arc::new(Deck::parse(source).unwrap());
+    let service = crate::session::tasks::Tasks::new(deck.clone(), None, true, false).unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let current = CurrentConnection::default();
+    let (token, _peer) = install_connection(&listener, &current);
+    let target = token.at_viewport((640, 800));
+    service.connect(Some(target.clone()));
+    assert!(service.describe().contains("locked"));
+    service.control('g', Some(&target));
+    deck.publish(1, &Default::default());
+    assert_eq!(service.launch("paper.build"), "reserved");
+    std::thread::sleep(Duration::from_millis(100));
+    deck.publish(0, &Default::default());
+    deck.navigate(0, Some("dev"));
+    assert_eq!(service.launch("paper.build"), "busy");
+    for _ in 0..50 {
+        if ApplicationUi::new(deck.clone())
+            .layout(640, 800)
+            .unwrap()
+            .buttons[0]
+            .detail
+            .as_deref()
+            == Some("OK (0)")
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    deck.publish(2, &Default::default());
+    assert_eq!(
+        ApplicationUi::new(deck.clone())
+            .layout(640, 800)
+            .unwrap()
+            .buttons[0]
+            .detail
+            .as_deref(),
+        Some("OK (0)")
+    );
+    service.install(Deck::parse(&source.replace("col_span = 2", "col_span = 1")).unwrap());
+    assert_eq!(service.launch("paper.build"), "locked");
+    service.shutdown();
+}
+
+#[test]
 fn cosmetic_refresh_preserves_contact_and_respects_mode_and_connection() {
     use paperspoon::deck::{Deck, Snapshot, Status};
     let deck = Arc::new(Deck::parse(include_str!("../../examples/deck.toml")).unwrap());

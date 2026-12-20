@@ -34,14 +34,44 @@ pub(crate) fn replace_application_frame(
 }
 
 impl FrameSender {
+    fn application_visible(&self, state: &FrameSenderState) -> bool {
+        matches!(
+            state.authoritative,
+            Some(AuthoritativeFrame::Application { .. })
+        ) && !(state.live_active && self.frame_target(PixelFormat::Gray8).is_ok())
+    }
+
+    pub(crate) fn feedback(
+        &self,
+        ui: &ApplicationUi,
+        viewport: (u16, u16),
+    ) -> Result<ApplicationSend, String> {
+        let mut state = self.state.lock().expect("frame sender lock");
+        let Some((target, _)) = &state.application_display else {
+            return Ok(ApplicationSend::NoConnection);
+        };
+        if !self.application_visible(&state) || target.viewport() != viewport {
+            return Ok(ApplicationSend::Unchanged);
+        }
+        let expected = target.clone();
+        self.send_application_locked(&mut state, ui, viewport, true, Some(&expected))
+    }
+    pub(crate) fn player_target(&self) -> Option<(FrameTarget, u64)> {
+        let state = self.state.lock().unwrap();
+        if !self.application_visible(&state) {
+            return None;
+        }
+        let (target, ui) = state.application_display.as_ref()?;
+        let revision = ui.player_revision()?;
+        self.frame_target(PixelFormat::Mono1)
+            .ok()?
+            .is_same(target)
+            .then(|| (target.clone(), revision))
+    }
     pub(crate) fn presented(&self, viewport: (u16, u16)) -> Option<ApplicationUi> {
         let state = self.state.lock().unwrap();
         let (target, ui) = state.application_display.as_ref()?;
-        if state.live_active
-            || !matches!(
-                state.authoritative,
-                Some(AuthoritativeFrame::Application { .. })
-            )
+        if !self.application_visible(&state)
             || viewport != target.viewport()
             || !self.frame_target(PixelFormat::Mono1).ok()?.is_same(target)
         {
@@ -71,6 +101,7 @@ impl FrameSender {
         self.send_application_locked(&mut state, &ui, target.viewport(), true, Some(&target))
     }
 
+    #[cfg(test)]
     pub(crate) fn send_application(
         &self,
         ui: &ApplicationUi,

@@ -395,14 +395,17 @@ pub(crate) fn run(opts: Options) -> io::Result<()> {
 
     let current = CurrentConnection::default();
     let frame_sender = FrameSender::new(current.clone());
-    let deck_worker = super::provider::Worker::start(&opts, frame_sender.clone())?;
+    let live = Arc::new(
+        LiveNowPlaying::new(
+            frame_sender.clone(),
+            opts.live_provider,
+            opts.progress_interval,
+            opts.log_path.clone(),
+        )
+        .forwarding(opts.forward_url),
+    );
+    let deck_worker = super::provider::Worker::start(&opts, frame_sender.clone(), live.clone())?;
     let (listener, tcp_port, discovery_worker) = bind_servers(&opts, &status)?;
-    let live = Arc::new(LiveNowPlaying::new(
-        frame_sender.clone(),
-        opts.live_provider,
-        opts.progress_interval,
-        opts.log_path.clone(),
-    ));
 
     let (application_viewport_tx, application_viewport_rx) = mpsc::channel();
     let operator = Operator {

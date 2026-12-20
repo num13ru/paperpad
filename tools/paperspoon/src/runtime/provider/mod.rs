@@ -33,7 +33,11 @@ pub(super) struct Worker {
 }
 
 impl Worker {
-    pub fn start(opts: &Options, sender: FrameSender) -> io::Result<Self> {
+    pub fn start(
+        opts: &Options,
+        sender: FrameSender,
+        live: Arc<crate::live_now_playing::LiveNowPlaying>,
+    ) -> io::Result<Self> {
         let mut worker = Self {
             deck: opts.deck.clone(),
             reload: Default::default(),
@@ -70,8 +74,15 @@ impl Worker {
         let quit = worker.stop.clone();
         worker.threads.push(thread::spawn(move || watch.run(quit)));
         let stopping = worker.stop.clone();
+        let deck = worker.deck.clone();
+        let embed = opts.provider != DeckProvider::Fake
+            || opts.live_provider == crate::live_now_playing::ProviderKind::Fake;
+        let mut projection = crate::live_now_playing::Projection::default();
         worker.threads.push(thread::spawn(move || {
             while !stopping.load(Ordering::Acquire) {
+                if embed {
+                    live.update_widget(&mut projection, &deck)
+                }
                 if updates.recv_timeout(Duration::from_millis(100)).is_err() {
                     continue;
                 }
@@ -242,7 +253,9 @@ impl Engine {
                 self.observed();
                 self.publish(true)
             }
-            if fake.online && !self.snapshot.busy.is_empty() {
+            if fake.online {
+                // Action-only requests also expire when simulated replies are lost.
+                let had_busy = !self.snapshot.busy.is_empty();
                 for id in self.expire() {
                     if id == paperspoon::deck::MUTE {
                         self.snapshot.audio = fake.snapshot.audio.clone()
@@ -251,7 +264,9 @@ impl Engine {
                     }
                     self.observed();
                 }
-                self.publish(true);
+                if had_busy {
+                    self.publish(true);
+                }
             }
             let Ok(event) = rx.recv_timeout(Duration::from_millis(50)) else {
                 continue;

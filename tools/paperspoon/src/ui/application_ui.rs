@@ -54,12 +54,70 @@ pub struct TextRun<'a> {
 /// One host-owned application button. Exit is intentionally not represented.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ButtonLayout<'a> {
+    pub player: Option<PlayerLayout<'a>>,
     pub detail: Option<String>,
     pub app: Option<crate::deck::AppDisplay>,
     pub id: u8,
     pub bounds: Rect,
     pub label: TextRun<'a>,
     pub pressed: bool,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct PlayerLayout<'a> {
+    pub panel: &'a crate::deck::Panel,
+    pub seek: Option<Rect>,
+    pub play: Option<Rect>,
+    pub title: Rect,
+    pub artist: Option<Rect>,
+    pub art: Option<Rect>,
+}
+impl<'a> PlayerLayout<'a> {
+    fn new(bounds: Rect, panel: &'a crate::deck::Panel) -> Self {
+        let area = horizontal_inset(bounds, 12);
+        let controls = area.width >= 220 && area.height >= 154 && panel.track.is_some();
+        let bottom = area.y + area.height;
+        let play = controls.then(|| Rect {
+            x: area.x,
+            y: bottom - 84,
+            width: 120,
+            height: 72,
+        });
+        let seek = (controls && panel.progress.is_some()).then(|| Rect {
+            x: area.x + 136,
+            y: bottom - 84,
+            width: area.width - 136,
+            height: 72,
+        });
+        let mut title = Rect {
+            height: area.height - if controls { 96 } else { 0 },
+            ..area
+        };
+        let art =
+            (title.height >= 160 && title.width >= 460 && panel.art.is_some()).then_some(Rect {
+                width: 208,
+                ..title
+            });
+        if art.is_some() {
+            title.x += 220;
+            title.width -= 220;
+        }
+        let artist = (title.height >= 110 && !panel.artist.is_empty()).then(|| {
+            title.height /= 2;
+            Rect {
+                y: title.y + title.height,
+                ..title
+            }
+        });
+        Self {
+            panel,
+            seek,
+            play,
+            title,
+            artist,
+            art,
+        }
+    }
 }
 
 /// Complete host application layout for one remote viewport.
@@ -112,6 +170,39 @@ impl ApplicationUi {
         Arc::downgrade(&self.deck)
     }
 
+    pub fn player_revision(&self) -> Option<u64> {
+        (self.has_player() && self.view.revision == self.deck.revision())
+            .then_some(self.view.revision)
+    }
+    fn has_player(&self) -> bool {
+        self.view
+            .page
+            .slots()
+            .any(|id| self.view.page.target(id) == Some(&crate::deck::Target::Player))
+    }
+    pub(crate) fn at(&self, id: u8, x: u16, y: u16, release: bool) -> Option<crate::deck::Intent> {
+        let mut intent = self.capture(id)?;
+        if let Some(media) = &mut intent.media {
+            let bounds = self
+                .geometry
+                .borrow()
+                .cells
+                .iter()
+                .find(|(slot, _)| *slot == id)?
+                .1;
+            let layout = PlayerLayout::new(bounds, &self.view.panel);
+            if let Some(bar) = layout.seek.filter(|r| r.contains(x, y)) {
+                media.seek = Some(if release {
+                    (u32::from(x - bar.x) * 65535 / u32::from(bar.width - 1)) as u16
+                } else {
+                    0
+                });
+            } else if !layout.play.is_some_and(|r| r.contains(x, y)) {
+                return None;
+            }
+        }
+        Some(intent)
+    }
     pub(crate) fn capture(&self, slot: u8) -> Option<crate::deck::Intent> {
         let intent = self.view.capture(slot)?;
         (self.deck.capture(slot).as_ref() == Some(&intent)).then_some(intent)
@@ -202,6 +293,8 @@ impl ApplicationUi {
                 .cells
                 .iter()
                 .map(|&(id, bounds)| ButtonLayout {
+                    player: (self.view.page.target(id) == Some(&crate::deck::Target::Player))
+                        .then(|| PlayerLayout::new(bounds, &self.view.panel)),
                     detail: self.view.detail(id, snapshot),
                     app: self.view.page.display(id, snapshot),
                     id,
@@ -244,18 +337,22 @@ fn button_grid(width: u16, height: u16, deck: &crate::deck::Page) -> Vec<(u8, Re
     for id in deck.slots() {
         let index = u16::from(id) - 1;
         let (row, column) = (index / columns, index % columns);
-        let x = if columns == 1 {
-            u32::from(width - side) / 2
-        } else {
-            u32::from(CELL_MARGIN)
-                + u32::from(inner_width - side) * u32::from(column) / u32::from(columns - 1)
+        let (cols, rows) = deck.span(id);
+        let left = |column: u16| {
+            if columns == 1 {
+                u32::from(width - side) / 2
+            } else {
+                u32::from(CELL_MARGIN)
+                    + u32::from(inner_width - side) * u32::from(column) / u32::from(columns - 1)
+            }
         };
+        let x = left(column);
         let y = GRID_TOP_INSET + row * (side + row_gap);
         let bounds = Rect {
             x: x as u16,
             y,
-            width: side,
-            height: side,
+            width: (left(column + cols - 1) - x) as u16 + side,
+            height: side + (rows - 1) * (side + row_gap),
         };
         buttons.push((id, bounds));
     }
@@ -292,6 +389,29 @@ mod tests {
     const PORTRAIT_WIDTH: u16 = 1272;
     const PORTRAIT_HEIGHT: u16 = 1624;
 
+    #[test]
+    fn spans_include_internal_space_only() {
+        let deck =
+            Arc::new(Deck::parse(include_str!("../../examples/deck-workspace.toml")).unwrap());
+        let ui = ApplicationUi::new(deck);
+        assert_eq!(ui.hit(1272, 1624, 420, 500), Some(4));
+        assert_eq!(ui.hit(1272, 1624, 850, 500), None);
+        for (w, h) in [(1272, 1624), (1624, 1272), (1, 1)] {
+            for b in ui.layout(w, h).unwrap().buttons {
+                assert!(b.bounds.x + b.bounds.width <= w && b.bounds.y + b.bounds.height <= h)
+            }
+        }
+        let single=ApplicationUi::new(Arc::new(Deck::parse("version=1\ngrid={columns=1,rows=2}\nkeys=[{kind='widget',id='now_playing',slot=1,row_span=2}]").unwrap()));
+        assert_eq!(single.hit(640, 800, 320, 400), Some(1));
+        assert!(
+            single.layout(90, 200).unwrap().buttons[0]
+                .player
+                .as_ref()
+                .unwrap()
+                .seek
+                .is_none()
+        );
+    }
     #[test]
     fn portrait_layout_matches_existing_application_geometry_without_exit() {
         let ui = ApplicationUi::default();

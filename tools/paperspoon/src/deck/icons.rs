@@ -6,6 +6,9 @@ use std::{path::Path, sync::Arc};
 pub struct Icon(Vec<GrayImage>);
 
 impl Icon {
+    pub fn artwork(image: &image::DynamicImage) -> Arc<Self> {
+        Arc::new(Self::prepare(&image.to_luma8()))
+    }
     pub fn load(path: &Path) -> Option<Arc<Self>> {
         if !path.is_file() {
             return None;

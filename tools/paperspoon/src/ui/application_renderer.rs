@@ -78,7 +78,57 @@ impl ApplicationRenderer {
                 );
                 Mono1Pixel::Black
             };
-            if let Some(detail) = &button.detail
+            if let Some(player) = &button.player {
+                let mut run = button.label;
+                let panel = player.panel;
+                if let Some(rect) = player.art
+                    && let Some(image) = panel
+                        .art
+                        .as_ref()
+                        .and_then(|icon| icon.fit(rect.height.min(rect.width)))
+                {
+                    let left = rect.x + (rect.width - image.width() as u16) / 2;
+                    let top = rect.y + (rect.height - image.height() as u16) / 2;
+                    for (x, y, pixel) in image.enumerate_pixels() {
+                        if pixel.0[0] == 0 {
+                            canvas.set_pixel(left + x as u16, top + y as u16, label_color);
+                        }
+                    }
+                }
+                run.area = player.title;
+                run.text = if panel.title.is_empty() {
+                    "Music unavailable"
+                } else {
+                    &panel.title
+                };
+                self.draw_text(canvas, layout, run, label_color)?;
+                if let Some(area) = player.artist {
+                    run.area = area;
+                    run.text = &panel.artist;
+                    self.draw_text(canvas, layout, run, label_color)?;
+                }
+                if let Some(area) = player.play {
+                    canvas.outline_rect(area.x, area.y, area.width, area.height, label_color);
+                    run.area = area;
+                    run.text = if panel.playing { "Pause" } else { "Play" };
+                    self.draw_text(canvas, layout, run, label_color)?;
+                }
+                if let Some(bar) = player.seek {
+                    canvas.outline_rect(bar.x, bar.y, bar.width, bar.height, label_color);
+                    let fill = u32::from(bar.width - 8)
+                        * u32::from(panel.progress.unwrap_or_default())
+                        / 65535;
+                    if fill > 0 {
+                        canvas.fill_rect(
+                            bar.x + 4,
+                            bar.y + 4,
+                            fill as u16,
+                            bar.height - 8,
+                            label_color,
+                        );
+                    }
+                }
+            } else if let Some(detail) = &button.detail
                 && button.bounds.height >= 90
             {
                 let mut run = button.label;
@@ -107,8 +157,13 @@ impl ApplicationRenderer {
         color: Mono1Pixel,
         app: &AppDisplay,
     ) -> Result<(), String> {
-        let area = label.area;
-        let side = area.width;
+        let mut area = label.area;
+        let side = area.width.min(area.height);
+        area.x += (area.width - side) / 2;
+        area.y += (area.height - side) / 2;
+        area.width = side;
+        area.height = side;
+        label.area = area;
         if side >= 80 {
             if let Some(icon) = app
                 .metadata

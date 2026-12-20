@@ -45,6 +45,13 @@ fn valid(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct TaskBinding {
+    page: String,
+    slot: u8,
+    grid: (u16, u16),
+    span: (u16, u16),
+}
 impl Book {
     pub fn single(page: Page) -> Self {
         Self {
@@ -148,12 +155,17 @@ impl Book {
             })
             .collect()
     }
-    pub fn task_bindings(&self, id: &str) -> Vec<(String, u8, u16, u16)> {
+    pub fn task_bindings(&self, id: &str) -> Vec<TaskBinding> {
         let mut result = Vec::new();
         for (name, page) in &self.pages {
             for (slot, b) in &page.buttons {
                 if matches!(&b.target,Target::Task(key) if key==id) {
-                    result.push((name.clone(), *slot, page.columns, page.rows))
+                    result.push(TaskBinding {
+                        page: name.clone(),
+                        slot: *slot,
+                        grid: (page.columns, page.rows),
+                        span: page.span(*slot),
+                    })
                 }
             }
         }
@@ -270,6 +282,7 @@ impl Navigation {
 impl Page {
     fn same_bindings(&self, other: &Self) -> bool {
         self.columns == other.columns
+            && self.spans == other.spans
             && self.rows == other.rows
             && self.buttons.len() == other.buttons.len()
             && self
