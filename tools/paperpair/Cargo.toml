@@ -1,0 +1,9 @@
+[package]
+name = "paperpair"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+paper-pair = { path = "../../crates/paper-pair" }
+tempfile = "3"
