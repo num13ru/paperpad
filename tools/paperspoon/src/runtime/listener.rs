@@ -97,7 +97,7 @@ pub(crate) fn run_listener(
             forward_url_actions,
             peer,
             file,
-            ui: ApplicationUi::default(),
+            ui: ApplicationUi::new(options.deck.clone()),
             input: ApplicationInput::default(),
             viewport: (hello.viewport_width(), hello.viewport_height()),
             rendered: None,
@@ -425,7 +425,7 @@ fn dispatch_action(
             trace,
             &format!(",\"action\":\"{}\"", activation.action_id),
         );
-        match forward_url(activation.action_id, trace) {
+        match forward_url(&activation.action_id, trace) {
             Ok(()) => {
                 let invoke_finished = latency::stamp();
                 latency::record_at(

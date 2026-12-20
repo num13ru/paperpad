@@ -2045,8 +2045,10 @@ dependencies = [
  "paper-latency",
  "paper-protocol",
  "ratatui",
+ "serde",
  "signal-hook",
  "tempfile",
+ "toml",
  "unicode-script",
  "unicode-segmentation",
 ]

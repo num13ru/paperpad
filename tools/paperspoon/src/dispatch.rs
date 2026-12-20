@@ -36,12 +36,20 @@ pub(crate) fn forward_url(
     launch.arg("-g").arg(format!(
         "hammerspoon://paperpad?action={action_id}{trace_query}"
     ));
-    let output = launch.output()?;
+    let output = launch
+        .output()
+        .map_err(|e| io::Error::new(e.kind(), format!("could not spawn open: {e}")))?;
     for line in String::from_utf8_lossy(&output.stdout).lines() {
         operator_log::info!("{line}");
     }
     for line in String::from_utf8_lossy(&output.stderr).lines() {
         operator_log::error!("{line}");
+    }
+    if !output.status.success() {
+        return Err(io::Error::other(format!(
+            "open exited with {}",
+            output.status
+        )));
     }
     Ok(())
 }

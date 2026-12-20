@@ -250,7 +250,7 @@ fn pointer_visual_transitions_send_pressed_then_restored_frames() {
         released.activation,
         Some(paperspoon::application_input::ApplicationActivation {
             button_id: 1,
-            action_id: "media.play_pause",
+            action_id: "media.play_pause".into(),
         })
     );
     assert_eq!(released.pressed_button, None);

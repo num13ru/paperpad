@@ -1,0 +1,23 @@
+version = 1
+
+[grid]
+columns = 3
+rows = 2
+
+[[keys]]
+slot = 1
+kind = "action"
+id = "media.previous"
+label = "Prev"
+
+[[keys]]
+slot = 2
+kind = "action"
+id = "media.play_pause"
+label = "Play / Pause"
+
+[[keys]]
+slot = 3
+kind = "action"
+id = "media.next"
+label = "Next"

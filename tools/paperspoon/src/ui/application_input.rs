@@ -3,13 +3,13 @@
 use crate::application_ui::ApplicationUi;
 use paper_protocol::{V2Pointer, V2PointerPhase};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ApplicationActivation {
     pub button_id: u8,
-    pub action_id: &'static str,
+    pub action_id: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ApplicationInputResult {
     pub activation: Option<ApplicationActivation>,
     pub pressed_button: Option<u8>,
@@ -27,6 +27,7 @@ enum ContactState {
 /// Tracks one remote primary contact against the last host-rendered UI frame.
 #[derive(Debug, Default)]
 pub struct ApplicationInput {
+    armed_deck: std::sync::Weak<crate::deck::Deck>,
     viewport: Option<(u16, u16)>,
     contact: ContactState,
 }
@@ -56,18 +57,11 @@ impl ApplicationInput {
                 ..ApplicationInputResult::default()
             };
         };
-        let hit = ui
-            .layout(width, height)
-            .and_then(|layout| {
-                layout
-                    .buttons
-                    .into_iter()
-                    .find(|button| button.bounds.contains(pointer.x(), pointer.y()))
-            })
-            .map(|button| button.id);
+        let hit = ui.hit(width, height, pointer.x(), pointer.y());
 
         let activation = match pointer.phase() {
             V2PointerPhase::Down => {
+                self.armed_deck = ui.revision();
                 self.contact = match self.contact {
                     ContactState::Idle => hit
                         .map(ContactState::Armed)
@@ -81,9 +75,11 @@ impl ApplicationInput {
                     (ContactState::Armed(armed_id), Some(released_id))
                         if armed_id == released_id =>
                     {
-                        action_for_button(armed_id).map(|action_id| ApplicationActivation {
-                            button_id: armed_id,
-                            action_id,
+                        ui.resolve(&self.armed_deck, armed_id).map(|action_id| {
+                            ApplicationActivation {
+                                button_id: armed_id,
+                                action_id,
+                            }
                         })
                     }
                     _ => None,
@@ -101,21 +97,6 @@ impl ApplicationInput {
             pressed_button,
             visual_changed: ui.set_pressed_button(pressed_button),
         }
-    }
-}
-
-fn action_for_button(button_id: u8) -> Option<&'static str> {
-    match button_id {
-        1 => Some("media.play_pause"),
-        2 => Some("media.next"),
-        3 => Some("media.previous"),
-        4 => Some("terminal.new_window"),
-        5 => Some("tmux.work"),
-        6 => Some("zoom.toggle_mute"),
-        7 => Some("stub.button_7"),
-        8 => Some("stub.button_8"),
-        9 => Some("stub.button_9"),
-        _ => None,
     }
 }
 
@@ -138,7 +119,8 @@ mod tests {
     #[test]
     fn every_button_resolves_to_its_host_owned_action() {
         let mut ui = ApplicationUi::default();
-        let layout = ui
+        let display = ApplicationUi::default();
+        let layout = display
             .layout(VIEWPORT.0, VIEWPORT.1)
             .expect("application layout");
         let expected = [
@@ -170,13 +152,39 @@ mod tests {
                 ApplicationInputResult {
                     activation: Some(ApplicationActivation {
                         button_id: button.id,
-                        action_id,
+                        action_id: action_id.into(),
                     }),
                     pressed_button: None,
                     visual_changed: true,
                 }
             );
         }
+    }
+
+    #[test]
+    fn configured_slots_track_displayed_deck_and_ignore_gaps() {
+        let source = include_str!("../../examples/deck-actions.toml");
+        let mut ui = ApplicationUi::new(crate::deck::Deck::parse(source).unwrap().into());
+        let mut input = tracker(&mut ui);
+        assert_eq!(ui.layout(1272, 1624).unwrap().buttons.len(), 3);
+        assert_eq!(ui.hit(1272, 1624, 50, 550), None);
+        assert_eq!(ui.hit(10, 10, 1, 1), None);
+        let down = pointer(V2PointerPhase::Down, 50, 100);
+        let up = pointer(V2PointerPhase::Up, 50, 100);
+        input.handle_pointer(&mut ui, down);
+        ui = ApplicationUi::default();
+        assert!(input.handle_pointer(&mut ui, up).activation.is_none());
+        input.handle_pointer(&mut ui, down);
+        ui.set_status("new status");
+        assert_eq!(
+            input
+                .handle_pointer(&mut ui, up)
+                .activation
+                .unwrap()
+                .action_id,
+            "media.play_pause"
+        );
+        assert!(input.handle_pointer(&mut ui, up).activation.is_none());
     }
 
     #[test]

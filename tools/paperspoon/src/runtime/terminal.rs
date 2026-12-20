@@ -388,7 +388,7 @@ pub(crate) fn run(opts: Options) -> io::Result<()> {
         frame_sender: frame_sender.clone(),
         live: Arc::clone(&live),
         video: Video::new(opts.video.clone()),
-        application_ui: paperspoon::application_ui::ApplicationUi::default(),
+        application_ui: paperspoon::application_ui::ApplicationUi::new(opts.deck.clone()),
         application_viewport_tx,
         log_path: opts.log_path.clone(),
     };

@@ -18,6 +18,7 @@ pub(crate) const FORWARD_TO_HAMMERSPOON: bool = true;
 /// Parsed command line.
 #[derive(Debug)]
 pub(crate) struct Options {
+    pub(crate) deck: std::sync::Arc<paperspoon::deck::Deck>,
     pub(crate) port: u16,
     pub(crate) log_path: String,
     pub(crate) latency_log_path: String,
@@ -66,9 +67,11 @@ pub(crate) fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut progress_interval = Duration::from_secs(1);
     let mut compression = HostCompression::default();
     let mut video = VideoSettings::default();
+    let mut deck = None;
     let positional = args.iter().skip(1);
     for arg in positional {
         match arg.as_str() {
+            value if value.starts_with("--deck=") => deck = Some(std::path::Path::new(&value[7..])),
             "--no-forward-url" => {
                 forward_url = false;
             }
@@ -87,6 +90,7 @@ pub(crate) fn parse_options(args: &[String]) -> Result<Options, String> {
         }
     }
     Ok(Options {
+        deck: paperspoon::deck::Deck::load(deck)?.into(),
         port,
         log_path,
         latency_log_path,
