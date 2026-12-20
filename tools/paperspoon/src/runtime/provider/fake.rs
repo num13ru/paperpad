@@ -3,8 +3,10 @@ use paperspoon::{
     operator_log,
 };
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 pub(super) struct Fake {
+    delayed: Vec<(Instant, String, Status)>,
     ids: Vec<String>,
     selected: usize,
     pub online: bool,
@@ -13,12 +15,41 @@ pub(super) struct Fake {
 }
 
 impl Fake {
+    pub fn apply(&mut self, command: &super::commands::Command) {
+        if self.refuse {
+            return;
+        }
+        let status = match command.op {
+            "activate" => Status::Focused,
+            "hide" => Status::Hidden,
+            _ => return,
+        };
+        self.delayed.push((
+            Instant::now() + Duration::from_millis(350),
+            command.target.clone(),
+            status,
+        ))
+    }
+
+    pub fn advance(&mut self) -> bool {
+        let count = self.delayed.len();
+        let now = Instant::now();
+        self.delayed.retain(|(at, target, status)| {
+            if *at > now {
+                return true;
+            }
+            self.snapshot.observe(target, *status);
+            false
+        });
+        count != self.delayed.len()
+    }
     pub fn new(ids: BTreeSet<String>) -> Self {
         let mut snapshot = Snapshot::default();
         for id in &ids {
             snapshot.observe(id, Status::Stopped)
         }
         Self {
+            delayed: Vec::new(),
             ids: ids.into_iter().collect(),
             selected: 0,
             online: true,
@@ -55,6 +86,7 @@ impl Fake {
                 return;
             }
         };
+        self.delayed.retain(|(_, target, _)| target != id);
         self.snapshot.observe(id, status);
     }
 }

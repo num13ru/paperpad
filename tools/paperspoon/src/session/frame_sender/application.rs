@@ -38,17 +38,15 @@ impl FrameSender {
     /// A cosmetic update never publishes a viewport change to the input tracker.
     pub(crate) fn refresh_deck(&self) -> Result<ApplicationSend, String> {
         let mut state = self.state.lock().expect("frame sender lock");
-        if state.live_active
-            || !matches!(
-                state.authoritative,
-                Some(AuthoritativeFrame::Application { .. })
-            )
-        {
+        let Some(AuthoritativeFrame::Application { viewport }) = state.authoritative else {
             return Ok(ApplicationSend::Unchanged);
-        }
+        };
         let Some((target, ui)) = state.application_display.clone() else {
             return Ok(ApplicationSend::NoConnection);
         };
+        if state.live_active || viewport != target.viewport() {
+            return Ok(ApplicationSend::Unchanged);
+        }
         if !self
             .frame_target(PixelFormat::Mono1)
             .is_ok_and(|now| now.is_same(&target))

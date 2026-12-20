@@ -52,9 +52,9 @@ pub struct TextRun<'a> {
 }
 
 /// One host-owned application button. Exit is intentionally not represented.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ButtonLayout<'a> {
-    pub app: Option<crate::deck::Status>,
+    pub app: Option<crate::deck::AppDisplay>,
     pub id: u8,
     pub bounds: Rect,
     pub label: TextRun<'a>,
@@ -185,9 +185,7 @@ impl ApplicationUi {
                 .cells
                 .iter()
                 .map(|&(id, bounds)| ButtonLayout {
-                    app: self.deck.target(id).and_then(|(bundle, app)| {
-                        app.map(|_| snapshot.apps.get(bundle).copied().unwrap_or_default())
-                    }),
+                    app: self.deck.display(id, &snapshot),
                     id,
                     bounds,
                     pressed: self.pressed_button == Some(id),

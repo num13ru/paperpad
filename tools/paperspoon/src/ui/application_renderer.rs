@@ -1,6 +1,7 @@
 //! Pure composition of host application state into a remote Mono1 frame.
 
 use crate::application_ui::{ApplicationLayout, ApplicationUi, TextRun, VerticalTextPlacement};
+use crate::deck::{AppDisplay, Status};
 use crate::mono_renderer::{MONO_TEXT_THRESHOLD, MonoCanvas};
 use crate::text_renderer::{TextMeasurement, TextRect, TextRenderer, TextRequest};
 use paper_protocol::{
@@ -77,19 +78,90 @@ impl ApplicationRenderer {
                 );
                 Mono1Pixel::Black
             };
-            self.draw_text(canvas, layout, button.label, label_color)?;
-            if let Some(status) = button.app {
-                let text = format!("{status:?}");
-                let mut run = button.label;
-                run.area.height /= 2;
-                run.text = &text;
-                self.draw_text(canvas, layout, run, label_color)?;
+            if let Some(app) = &button.app {
+                self.draw_app(canvas, layout, button.label, label_color, app)?;
+            } else {
+                self.draw_text(canvas, layout, button.label, label_color)?;
             }
         }
         if let Some(status) = layout.status {
             self.draw_text(canvas, layout, status, Mono1Pixel::Black)?;
         }
         Ok(())
+    }
+
+    fn draw_app(
+        &mut self,
+        canvas: &mut MonoCanvas,
+        layout: &ApplicationLayout<'_>,
+        mut label: TextRun<'_>,
+        color: Mono1Pixel,
+        app: &AppDisplay,
+    ) -> Result<(), String> {
+        let area = label.area;
+        let side = area.width;
+        if side >= 80 {
+            if let Some(icon) = app
+                .metadata
+                .icon
+                .as_ref()
+                .and_then(|icon| icon.fit(side / 2))
+            {
+                let left = area.x + (side - icon.width() as u16) / 2;
+                let top = area.y + (side / 4 * 3 - icon.height() as u16) / 2;
+                for (x, y, pixel) in icon.enumerate_pixels() {
+                    if pixel.0[0] == 0 {
+                        canvas.set_pixel(left + x as u16, top + y as u16, color);
+                    }
+                }
+                label.area.y += side / 3 * 2;
+                label.area.height = side / 4;
+            }
+            if app.status == Status::Focused {
+                for inset in 6..(side / 24).clamp(9, 16) {
+                    canvas.outline_rect(
+                        area.x + inset,
+                        area.y + inset,
+                        side - 2 * inset,
+                        side - 2 * inset,
+                        color,
+                    );
+                }
+            }
+            if matches!(app.status, Status::Hidden | Status::Background) {
+                let r = i32::from((side / 30).clamp(3, 14));
+                for y in -r..=r {
+                    for x in -r..=r {
+                        let d = x * x + y * y;
+                        if d <= r * r
+                            && (app.status == Status::Background || d >= (r * 2 / 3).pow(2))
+                        {
+                            canvas.set_pixel(
+                                area.x + (i32::from(side / 2) + x) as u16,
+                                area.y + (i32::from(side) - 2 * r + y) as u16,
+                                color,
+                            );
+                        }
+                    }
+                }
+            }
+            let marker = match app.status {
+                Status::Missing => "N/A",
+                Status::Unknown => "?",
+                _ if app.busy => "...",
+                _ if app.failed => "!",
+                _ => "",
+            };
+            if !marker.is_empty() {
+                let mut run = label;
+                run.area = area;
+                run.area.height = (side / 5).max(38);
+                run.text = marker;
+                self.draw_text(canvas, layout, run, color)?;
+            }
+        }
+        let text = app.metadata.name.as_deref().unwrap_or(label.text);
+        self.draw_text(canvas, layout, TextRun { text, ..label }, color)
     }
 
     fn draw_text(

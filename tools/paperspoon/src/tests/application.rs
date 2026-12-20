@@ -56,6 +56,26 @@ fn cosmetic_refresh_preserves_contact_and_respects_mode_and_connection() {
         Ok(ApplicationSend::Unchanged)
     ));
     sender.set_live_active(false);
+    let target = sender.frame_target(PixelFormat::Mono1).unwrap();
+    let video = paper_protocol::Mono1Frame::new(640, 800, vec![0; 640 * 800 / 8]).unwrap();
+    let sent = sender.send_video_frame(&video, &target).unwrap().unwrap();
+    read_sent_frame(&mut peer, sent);
+    state.observe("net.kovidgoyal.kitty", Status::Focused);
+    deck.publish(1, &state);
+    assert!(matches!(
+        sender.refresh_deck(),
+        Ok(ApplicationSend::Unchanged)
+    ));
+    let restored = ApplicationUi::new(deck.clone());
+    let ApplicationSend::Sent(sent) = sender
+        .send_application_to(&restored, viewport, Some(&target))
+        .unwrap()
+    else {
+        panic!()
+    };
+    let expected =
+        paperspoon::application_renderer::render_application(&restored, 640, 800).unwrap();
+    assert_eq!(read_sent_frame(&mut peer, sent).2, expected.pixels());
     let (_, _next) = install_hello_connection(&listener, &current, formats, viewport);
     assert!(matches!(
         sender.refresh_deck(),

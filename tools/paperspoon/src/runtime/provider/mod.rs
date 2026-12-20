@@ -1,3 +1,4 @@
+mod commands;
 mod fake;
 #[cfg(unix)]
 mod socket;
@@ -11,7 +12,6 @@ use paperspoon::{
     operator_log,
 };
 use std::{
-    collections::BTreeMap,
     io,
     sync::{
         Arc,
@@ -40,7 +40,6 @@ impl Worker {
         let mut engine = Engine::new(opts.deck.clone(), wake);
         opts.deck.attach(tx.clone());
         let stop = worker.stop.clone();
-        let enabled = opts.forward_url;
         let provider = match opts.provider {
             DeckProvider::Fake => {
                 worker.controls = Some(tx);
@@ -48,6 +47,7 @@ impl Worker {
             }
             #[cfg(unix)]
             DeckProvider::Hammerspoon => {
+                let enabled = opts.forward_url;
                 let server = socket::Server::open()?;
                 thread::spawn(move || server.run(&mut engine, rx, &stop, enabled))
             }
@@ -90,9 +90,8 @@ struct Engine {
     deck: Arc<Deck>,
     wake: SyncSender<()>,
     generation: u64,
-    next_id: u64,
     snapshot: Snapshot,
-    pending: BTreeMap<u64, Instant>,
+    requests: commands::Requests,
 }
 
 impl Engine {
@@ -101,18 +100,20 @@ impl Engine {
         (self.generation, self.deck.bundles())
     }
 
-    fn expire(&mut self) {
-        self.pending
-            .retain(|_, started| started.elapsed() < Duration::from_secs(8));
+    fn expire(&mut self) -> Vec<String> {
+        self.requests.expire(&mut self.snapshot, Instant::now())
+    }
+
+    fn observed(&mut self) {
+        self.requests.reconcile(&mut self.snapshot)
     }
     fn new(deck: Arc<Deck>, wake: SyncSender<()>) -> Self {
         Self {
             deck,
             wake,
             generation: 0,
-            next_id: 0,
             snapshot: Snapshot::default(),
-            pending: BTreeMap::new(),
+            requests: commands::Requests::new(Duration::from_secs(5)),
         }
     }
 
@@ -125,32 +126,27 @@ impl Engine {
     }
 
     fn disconnect(&mut self) {
-        self.pending.clear();
+        self.requests.clear();
         self.snapshot = Snapshot::default();
         self.publish(false);
         operator_log::info!("Deck disconnected");
     }
 
-    fn command(&mut self, event: Event) -> Option<(u64, String)> {
+    fn command(&mut self, event: Event) -> Option<commands::Command> {
         let Event::Tap { generation, slot } = event else {
             return None;
         };
-        if generation != self.generation || self.pending.len() >= 32 {
+        if generation != self.generation {
             return None;
         }
         let (target, app) = self.deck.target(slot)?;
-        if app.is_some() {
-            return None;
-        }
-        self.next_id += 1;
-        self.pending.insert(self.next_id, Instant::now());
-        Some((self.next_id, target.into()))
+        self.requests
+            .begin(&mut self.snapshot, target, app, Instant::now())
     }
 
     fn result(&mut self, id: u64, accepted: bool, reason: &str) {
-        if self.pending.remove(&id).is_some() {
-            operator_log::info!("Deck result {id} accepted={accepted} {reason}");
-        }
+        self.requests
+            .result(&mut self.snapshot, id, accepted, reason)
     }
 
     fn simulate(&mut self, rx: Receiver<Event>, stop: &AtomicBool) {
@@ -162,6 +158,18 @@ impl Engine {
             "Deck F1 next, F2 focus, F3 start, F4 quit, F5 hide, F6 refusal, F7 link, F8 missing"
         );
         while !stop.load(Ordering::Acquire) {
+            if fake.advance() && fake.online {
+                self.snapshot.apps = fake.snapshot.apps.clone();
+                self.observed();
+                self.publish(true)
+            }
+            if fake.online && !self.snapshot.busy.is_empty() {
+                for id in self.expire() {
+                    self.snapshot.observe(&id, fake.snapshot.apps[&id]);
+                    self.observed();
+                }
+                self.publish(true);
+            }
             let Ok(event) = rx.recv_timeout(Duration::from_millis(50)) else {
                 continue;
             };
@@ -173,13 +181,16 @@ impl Engine {
                         self.disconnect()
                     }
                     if fake.online {
-                        self.snapshot = fake.snapshot.clone();
+                        self.snapshot.apps = fake.snapshot.apps.clone();
+                        self.observed();
                         self.publish(true)
                     }
                 }
                 tap if fake.online => {
-                    if let Some((id, target)) = self.command(tap) {
-                        self.result(id, !fake.refuse, &target)
+                    if let Some(command) = self.command(tap) {
+                        fake.apply(&command);
+                        self.result(command.id, !fake.refuse, &command.target);
+                        self.publish(true)
                     }
                 }
                 _ => {}

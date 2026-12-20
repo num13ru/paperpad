@@ -43,6 +43,12 @@ impl Server {
         if !path.is_absolute() || path.as_os_str().len() >= 104 {
             return Err(io::Error::other("invalid or long deck socket path"));
         }
+        Self::private_dir(dir)?;
+        Self::private_dir(&dir.join("icons"))?;
+        Self::listen(dir, path)
+    }
+
+    fn private_dir(dir: &Path) -> io::Result<()> {
         if let Err(e) = DirBuilder::new().mode(0o700).create(dir)
             && e.kind() != io::ErrorKind::AlreadyExists
         {
@@ -56,6 +62,10 @@ impl Server {
                 dir.display()
             )));
         }
+        Ok(())
+    }
+
+    fn listen(dir: &Path, path: PathBuf) -> io::Result<Self> {
         let lock = File::options()
             .create(true)
             .append(true)
@@ -127,6 +137,8 @@ struct Message {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Body {
     Snapshot {
+        #[serde(default)]
+        metadata: BTreeMap<String, Resource>,
         seq: u64,
         #[serde(default)]
         apps: BTreeMap<String, Status>,
@@ -144,6 +156,27 @@ enum Body {
         reason: String,
     },
     Heartbeat,
+}
+
+#[derive(Deserialize)]
+struct Resource {
+    name: Option<String>,
+    icon: Option<String>,
+}
+
+impl Resource {
+    fn load(self, dir: Option<&Path>) -> paperspoon::deck::Metadata {
+        let name = self
+            .name
+            .filter(|name| !name.trim().is_empty() && name.len() <= 512);
+        let icon = self.icon.and_then(|id| {
+            if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            paperspoon::deck::Icon::load(&dir?.join(format!("{id}.png")))
+        });
+        paperspoon::deck::Metadata { name, icon }
+    }
 }
 
 #[cfg(test)]
@@ -213,11 +246,26 @@ fn session(
                 continue;
             }
             match msg.body {
-                Body::Snapshot { seq: s, apps } if apps.keys().eq(ids.iter()) => {
+                Body::Snapshot {
+                    seq: s,
+                    apps,
+                    metadata,
+                } if apps.keys().eq(ids.iter()) => {
                     if seq.is_some_and(|prev| prev >= s) {
                         continue;
                     }
+                    let cache = stream
+                        .local_addr()?
+                        .as_pathname()
+                        .and_then(Path::parent)
+                        .map(|p| p.join("icons"));
+                    engine.snapshot.metadata = metadata
+                        .into_iter()
+                        .filter(|(id, _)| ids.contains(id))
+                        .map(|(id, resource)| (id, resource.load(cache.as_deref())))
+                        .collect();
                     engine.snapshot.apps = apps;
+                    engine.observed();
                     seq = Some(s);
                 }
                 _ if seq.is_none() => return Err(io::Error::other("expected full snapshot")),
@@ -231,6 +279,7 @@ fn session(
                     }
                     seq = Some(s);
                     engine.snapshot.observe(&bundle_id, status);
+                    engine.observed();
                 }
                 Body::Result {
                     request_id,
@@ -243,17 +292,23 @@ fn session(
             last = Instant::now();
         }
         if seq.is_some() {
-            engine.publish(true);
-            engine.expire();
+            for bundle in engine.expire() {
+                send(
+                    &mut stream,
+                    generation,
+                    json!({"type":"inspect","target":bundle}),
+                )?;
+            }
             for event in rx.try_iter().take(32) {
-                if enabled && let Some((id, target)) = engine.command(event) {
+                if enabled && let Some(command) = engine.command(event) {
                     send(
                         &mut stream,
                         generation,
-                        json!({"type":"command","request_id":id,"op":"action","target":target}),
+                        json!({"type":"command","request_id":command.id,"op":command.op,"target":command.target}),
                     )?;
                 }
             }
+            engine.publish(true);
         }
     }
     Ok(())

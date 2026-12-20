@@ -19,7 +19,24 @@ pub enum Status {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
+    pub metadata: BTreeMap<String, Metadata>,
+    pub busy: BTreeSet<String>,
+    pub failed: BTreeSet<String>,
     pub apps: BTreeMap<String, Status>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Metadata {
+    pub name: Option<String>,
+    pub icon: Option<Arc<super::Icon>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppDisplay {
+    pub status: Status,
+    pub busy: bool,
+    pub failed: bool,
+    pub metadata: Metadata,
 }
 
 impl Snapshot {
@@ -52,6 +69,25 @@ struct Display {
 }
 
 impl Deck {
+    pub(crate) fn display(&self, slot: u8, snapshot: &Snapshot) -> Option<AppDisplay> {
+        let button = self.buttons.get(&slot)?;
+        button.app?;
+        let id = &button.id;
+        let mut metadata = snapshot.metadata.get(id).cloned().unwrap_or_default();
+        if !button.automatic_label {
+            metadata.name = None
+        }
+        if let Some(icon) = &button.icon {
+            metadata.icon = Some(icon.clone())
+        }
+        Some(AppDisplay {
+            status: snapshot.apps.get(id).copied().unwrap_or_default(),
+            busy: snapshot.busy.contains(id),
+            failed: snapshot.failed.contains(id),
+            metadata,
+        })
+    }
+
     pub fn bundles(&self) -> BTreeSet<String> {
         self.buttons
             .values()

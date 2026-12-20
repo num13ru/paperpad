@@ -3,9 +3,10 @@ local M = {}
 
 local function observe(id)
     local instances = hs.application.applicationsForBundleID(id) or {}
+    local front = hs.application.frontmostApplication()
     local visible = false
     for _, app in ipairs(instances) do
-        if app:isFrontmost() then return "focused" end
+        if front and app:pid() == front:pid() then return "focused" end
         if not app:isHidden() then visible = true end
     end
     if visible then return "background" end
@@ -15,7 +16,41 @@ local function observe(id)
     return "missing"
 end
 
-local function dispatch(actions, request)
+local function metadata(id, cache)
+    local info = hs.application.infoForBundleID(id) or {}
+    local result = {name=hs.application.nameForBundleID(id)}
+    local resource = hs.hash.SHA256(id .. ":" .. tostring(info.CFBundleVersion))
+    local file = cache .. resource .. ".png"
+    if hs.fs.attributes(file, "mode") == "file" then
+        result.icon = resource
+    else
+        local image = hs.image.imageFromAppBundle(id)
+        if image and image:copy():size({w=256, h=256}, false):saveToFile(file) then
+            result.icon = resource
+        end
+    end
+    return result
+end
+
+local function dispatch(actions, request, states)
+    local id = request.target
+    if request.op == "activate" or request.op == "hide" then
+        if not states[id] then return false, "not subscribed" end
+        if observe(id) == "missing" then return false, "application not installed" end
+        if request.op == "hide" then
+            local front = hs.application.frontmostApplication()
+            if not front or front:bundleID() ~= id then return false, "focus changed" end
+            if not front:hide() then
+                if not hs.accessibilityState() then
+                    return false, "hide failed, Hammerspoon Accessibility access is off"
+                end
+                return false, "hide failed"
+            end
+        elseif not hs.application.launchOrFocusByBundleID(id) then
+            return false, "could not launch or focus"
+        end
+        return true
+    end
     local handler = actions[request.target]
     if request.op ~= "action" or type(handler) ~= "function" then
         return false, "unknown operation or action"
@@ -26,6 +61,7 @@ end
 
 function M.start(actions, path)
     path = path or os.getenv("HOME") .. "/.paperspoon/deck.sock"
+    local cache = assert(path:match("^(.*/)")) .. "icons/"
     local client, watcher, timer, debounce, generation, last
     local ids, states, seq = {}, {}, 0
     local stopped = false
@@ -44,11 +80,11 @@ function M.start(actions, path)
         client:write(hs.json.encode(msg) .. "\n")
     end
 
-    local function reconcile()
+    local function reconcile(force)
         -- Recheck every subscribed bundle, including remaining instances after termination.
         for _, id in ipairs(ids) do
             local status = observe(id)
-            if states[id] ~= status then
+            if states[id] ~= status or id == force then
                 states[id], seq = status, seq + 1
                 send({type="app.state", seq=seq, bundle_id=id, status=status})
             end
@@ -66,13 +102,24 @@ function M.start(actions, path)
                 if debounce then debounce:stop() end
                 debounce = hs.timer.doAfter(0.08, reconcile)
             end):start()
-            for _, id in ipairs(ids) do states[id] = observe(id) end
+            local details = {}
+            for _, id in ipairs(ids) do
+                states[id] = observe(id)
+                if states[id] ~= "missing" then
+                    local ok, entry = pcall(metadata, id, cache)
+                    if ok and next(entry) then details[id] = entry end
+                end
+            end
             -- hs.json encodes an empty Lua table as an array.
-            send({type="snapshot", seq=seq, apps=next(states) and states or nil})
+            send({type="snapshot", seq=seq, apps=next(states) and states or nil,
+                metadata=next(details) and details or nil})
+        elseif generation and m.generation == generation and m.type == "inspect" then
+            reconcile(m.target)
         elseif generation and m.generation == generation and m.type == "command" then
-            local ok, accepted, reason = pcall(dispatch, actions, m)
+            local ok, accepted, reason = pcall(dispatch, actions, m, states)
             send({type="result", request_id=m.request_id, accepted=ok and accepted or false,
                 reason=ok and (reason or "") or tostring(accepted)})
+            reconcile()
         elseif m.type ~= "heartbeat" or m.generation ~= generation then
             error("unexpected deck message")
         end

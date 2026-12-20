@@ -1,6 +1,9 @@
 use serde::Deserialize;
+mod icons;
 mod state;
+pub use icons::Icon;
 pub use state::*;
+use std::sync::Arc;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -29,9 +32,60 @@ mod tests {
         assert!(Deck::parse("version=2\ngrid={columns=1,rows=1}").is_err());
     }
     #[test]
+    fn duplicate_targets_share_state_but_keep_slot_policies() {
+        let header = "version=1\ngrid={columns=2,rows=1}\n";
+        let app = "kind='app',bundle_id='com.example.Editor'";
+        assert!(
+            Deck::parse(&format!(
+                "{header}keys=[{{slot=1,{app},when_active='quit'}}]"
+            ))
+            .is_err()
+        );
+        let deck = Deck::parse(&format!(
+            "{header}keys=[{{slot=1,{app}}},{{slot=2,{app},label='Work',when_active='hide'}}]"
+        ))
+        .unwrap();
+        assert_eq!(deck.bundles().len(), 1);
+        assert_eq!(deck.target(1).unwrap().1, Some(WhenActive::Keep));
+        assert_eq!(deck.target(2).unwrap().1, Some(WhenActive::Hide));
+        assert_eq!(deck.label(1), "Editor");
+        let mut state = Snapshot::default();
+        state.observe("com.example.Editor", Status::Focused);
+        state.busy.insert("com.example.Editor".into());
+        assert_eq!(deck.display(1, &state), deck.display(2, &state));
+        assert_eq!(deck.label(2), "Work");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn custom_png_is_relative_transparent_and_optional() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("deck.toml");
+        let png = dir.path().join("app.png");
+        fs::write(&path,"version=1\ngrid={columns=1,rows=1}\nkeys=[{slot=1,kind='app',bundle_id='com.test',icon='app.png'}]").unwrap();
+        let load = || {
+            Deck::load(Some(&path))
+                .unwrap()
+                .display(1, &Snapshot::default())
+                .unwrap()
+                .metadata
+                .icon
+        };
+        fs::write(&png, b"invalid PNG").unwrap();
+        assert!(load().is_none());
+        image::RgbaImage::new(24, 24).save(&png).unwrap();
+        let icon = load().unwrap();
+        assert!(icon.fit(24).unwrap().pixels().all(|p| p.0 == [255]));
+    }
+
+    #[test]
     fn single_column_and_long_label() {
         for rows in [1, 2] {
-            let deck=Deck::parse(&format!("version=1\ngrid={{columns=1,rows={rows}}}\nkeys=[{{slot=1,kind='action',id='a',label='{}'}}]","abc".repeat(80))).unwrap();
+            let source = format!(
+                "version=1\ngrid={{columns=1,rows={rows}}}\nkeys=[{{slot=1,kind='action',id='a',label='{}'}}]",
+                "abc".repeat(80)
+            );
+            let deck = Deck::parse(&source).unwrap();
             let ui = crate::application_ui::ApplicationUi::new(deck.into());
             assert_eq!(ui.hit(400, 400, 200, 70), Some(1));
             crate::application_renderer::ApplicationRenderer::new()
@@ -72,6 +126,7 @@ enum Key {
         label: String,
     },
     App {
+        icon: Option<PathBuf>,
         slot: u8,
         bundle_id: String,
         label: Option<String>,
@@ -90,6 +145,8 @@ pub enum WhenActive {
 
 #[derive(Debug)]
 struct Button {
+    icon: Option<Arc<Icon>>,
+    automatic_label: bool,
     app: Option<WhenActive>,
     pub id: String,
     pub label: String,
@@ -124,6 +181,8 @@ impl Default for Deck {
                     slot,
                     Button {
                         app: None,
+                        automatic_label: false,
+                        icon: None,
                         id: id.into(),
                         label: slot.to_string(),
                     },
@@ -165,18 +224,22 @@ impl Deck {
         }
         fs::read_to_string(path)
             .map_err(|e| e.to_string())
-            .and_then(|s| Self::parse(&s))
+            .and_then(|s| Self::parse_in(&s, path.parent().unwrap_or(Path::new("."))))
             .map_err(|e| format!("{}: {e}", path.display()))
     }
 
     pub fn parse(source: &str) -> Result<Self, String> {
+        Self::parse_in(source, Path::new("."))
+    }
+
+    fn parse_in(source: &str, dir: &Path) -> Result<Self, String> {
         let config: Config = toml::from_str(source).map_err(|e| e.to_string())?;
-        config.validate()
+        config.validate(dir)
     }
 }
 
 impl Config {
-    fn validate(self) -> Result<Deck, String> {
+    fn validate(self, dir: &Path) -> Result<Deck, String> {
         if self.version != 1 {
             return Err(format!("unsupported deck version {}", self.version));
         }
@@ -186,6 +249,7 @@ impl Config {
             .filter(|n| *n > 0)
             .ok_or("grid must contain 1..=255 slots")?;
         let mut buttons = BTreeMap::new();
+        let mut resources = BTreeMap::new();
         for key in self.keys {
             let (slot, button) = match key {
                 Key::Action { slot, id, label } => (
@@ -193,10 +257,13 @@ impl Config {
                     Button {
                         id,
                         label,
+                        automatic_label: false,
+                        icon: None,
                         app: None,
                     },
                 ),
                 Key::App {
+                    icon,
                     slot,
                     bundle_id,
                     label,
@@ -204,6 +271,13 @@ impl Config {
                 } => (
                     slot,
                     Button {
+                        icon: icon.and_then(|path| {
+                            resources
+                                .entry(dir.join(path))
+                                .or_insert_with_key(|path| Icon::load(path))
+                                .clone()
+                        }),
+                        automatic_label: label.is_none(),
                         label: label.unwrap_or_else(|| {
                             bundle_id.rsplit('.').next().unwrap_or_default().into()
                         }),

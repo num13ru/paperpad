@@ -12,6 +12,32 @@ fn receive(client: &mut BufReader<UnixStream>) -> Value {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn socket_lifecycle_preserves_foreign_files_and_rejects_non_private_paths() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("d");
+    let path = dir.join("deck.sock");
+    let server = Server::bind(&dir).unwrap();
+    assert!(Server::bind(&dir).is_err());
+    assert_eq!(fs::metadata(dir.join("icons")).unwrap().mode() & 0o077, 0);
+    drop(server);
+    assert!(!path.exists());
+    drop(UnixListener::bind(&path).unwrap());
+    let server = Server::bind(&dir).unwrap();
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, "keep").unwrap();
+    drop(server);
+    assert!(Server::bind(&dir).is_err());
+    assert_eq!(fs::read_to_string(path).unwrap(), "keep");
+    let public = temp.path().join("bad");
+    fs::create_dir(&public).unwrap();
+    fs::set_permissions(&public, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(Server::bind(&public).is_err());
+    assert!(Server::bind(&temp.path().join("a".repeat(104))).is_err());
+}
+
+#[test]
 fn fragmented_snapshot_refusal_disconnect_reconnect_without_replay() {
     let deck = Arc::new(Deck::parse(include_str!("../../../../examples/deck.toml")).unwrap());
     let (wake, updates) = mpsc::sync_channel(8);
@@ -30,7 +56,15 @@ fn fragmented_snapshot_refusal_disconnect_reconnect_without_replay() {
             let sub = receive(&mut reader);
             assert_eq!(sub["generation"], generation);
             assert_eq!(sub["bundle_ids"].as_array().unwrap().len(), 3);
-            let line=json!({"version":1,"type":"snapshot","generation":generation,"seq":1,"apps":{"com.apple.Music":"stopped","com.apple.Safari":"hidden","net.kovidgoyal.kitty":"background"}}).to_string();
+            let kitty = if generation == 1 {
+                "stopped"
+            } else {
+                "focused"
+            };
+            let line=json!({
+                "version":1,"type":"snapshot","generation":generation,"seq":1,
+                "apps":{"com.apple.Music":"stopped","com.apple.Safari":"hidden","net.kovidgoyal.kitty":kitty}
+            }).to_string();
             let client = reader.get_mut();
             client.write_all(&line.as_bytes()[..15]).unwrap();
             thread::sleep(Duration::from_millis(45));
@@ -50,8 +84,15 @@ fn fragmented_snapshot_refusal_disconnect_reconnect_without_replay() {
                 send(client,1,json!({"type":"app.state","seq":2,"bundle_id":"com.apple.Music","status":"focused"})).unwrap();
                 updates.recv_timeout(wait).unwrap();
                 assert_eq!(deck.snapshot().apps["com.apple.Music"], Status::Focused);
-                assert_eq!(deck.tap(5), "queued");
-                assert_eq!(receive(&mut reader)["request_id"], 2);
+                assert_eq!(deck.tap(1), "queued");
+                assert_eq!(deck.tap(1), "queued");
+                let launch = receive(&mut reader);
+                assert_eq!(launch["op"], "activate");
+                assert_eq!(launch["request_id"], 2);
+                updates.recv_timeout(wait).unwrap();
+                assert!(deck.snapshot().busy.contains("net.kovidgoyal.kitty"));
+                send(reader.get_mut(), 1, json!({"type":"heartbeat"})).unwrap();
+                assert_eq!(receive(&mut reader)["type"], "heartbeat");
             } else {
                 let client = reader.get_mut();
                 send(
@@ -63,13 +104,17 @@ fn fragmented_snapshot_refusal_disconnect_reconnect_without_replay() {
                 send(client, 2, json!({"type":"heartbeat"})).unwrap();
                 assert_eq!(receive(&mut reader)["type"], "heartbeat");
                 assert_eq!(deck.snapshot().apps["com.apple.Music"], Status::Stopped);
+                assert_eq!(
+                    deck.snapshot().apps["net.kovidgoyal.kitty"],
+                    Status::Focused
+                );
             }
             drop(reader);
             task.join().unwrap().unwrap();
         });
-        assert!(!engine.pending.contains_key(&1));
         engine.disconnect();
         updates.recv_timeout(wait).unwrap();
+        assert!(deck.snapshot().busy.is_empty());
         assert_eq!(deck.tap(4), "offline");
     }
 }

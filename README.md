@@ -59,6 +59,20 @@ Apple Music is the default **Now Playing** provider and requires macOS.
 Select **Now Playing → Start** to begin live updates. Launch with
 `--now-playing-fake` to use the simulated provider and enable its test controls.
 
+### Preview an application deck
+
+```sh
+nix develop -c cargo run -p paperspoon -- 5581 paperspoon.log \
+  --deck=tools/paperspoon/examples/deck.toml --deck-provider=fake --no-forward-url
+```
+
+Connect [PaperView](docs/paperview-development-workflow.md) with
+`--interactive`. For real Mac state, follow the
+[Deck setup guide](docs/paperspoon-deck.md) and switch to
+`--deck-provider=hammerspoon`. Keep `--no-forward-url` until the connected
+client and network are trusted. To return to the numbered grid, omit the deck
+flags and move any default deck file aside before restarting.
+
 ### Play Bad Apple
 
 Put the 480 × 360 clip at `assets/badapple360p.mp4`, or pass

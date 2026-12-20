@@ -16,6 +16,27 @@ each row. Omitted slots are inert. Action IDs and bundle IDs allow ASCII
 letters, digits, dots, underscores and hyphens, up to 255 bytes. Duplicate
 targets are allowed, duplicate slots are rejected.
 
+An application key needs only `slot`, `kind = "app"` and `bundle_id`.
+Optional `label` overrides the app name and `icon = "images/editor.png"`
+loads a PNG relative to the TOML file. The host composites transparency on
+white and prepares five monochrome sizes before drawing. Corrupt or missing
+art falls back to the automatic icon or text. With no name, the final bundle
+component supplies a label. The fake provider never reads macOS app metadata.
+
+| Mark | Meaning and tap behavior |
+| --- | --- |
+| No mark | Stopped. Launch and focus |
+| Filled or hollow dot | Background or hidden. Show and focus |
+| Heavy border | Focused. Keep focus by default, or use `when_active = "hide"` |
+| Ellipsis | Waiting for the observed change. Duplicate taps on that app are suppressed |
+| Question mark or N/A | Offline or missing. No command is sent |
+| Exclamation mark | Last command failed. The observed status remains visible |
+
+Press feedback inverts the button. Use cells at least 80 pixels wide for
+status marks. Hiding requires Hammerspoon to be able to control the frontmost
+app. If hiding fails, check macOS Accessibility permissions and the operator
+log. No deck operation quits an application.
+
 ## Local bridge
 
 Action-only decks default to the existing Hammerspoon URL handler. Successful
@@ -55,7 +76,8 @@ clears pending requests and marks observations unknown. Commands are never repla
 | Host → Lua | subscribe | Unique `bundle_ids` array |
 | Lua → host | snapshot | `seq` and complete `apps` object mapping bundle IDs to state strings, omitted for an empty subscription |
 | Lua → host | app.state | Increasing `seq`, `bundle_id` and `status` |
-| Host → Lua | command | Unique `request_id`, `op` and `target`. The action operation uses the local handler table |
+| Host → Lua | command | Unique `request_id`, `op` and `target`. `action` uses the handler table. `activate` and `hide` require a subscribed bundle |
+| Host → Lua | inspect | Recheck `target` and send its state even if unchanged |
 | Lua → host | result | Same `request_id`, boolean `accepted` and optional `reason` |
 | Both | heartbeat | No additional fields |
 
@@ -63,6 +85,13 @@ The watcher starts before the snapshot. It reconciles all subscribed bundles
 after events, including termination where only the PID can be trusted.
 States are `stopped`, `background`, `focused`, `hidden` and `missing`.
 A running app can have no windows. A command result alone cannot prove focus.
+After five seconds without the desired change, the host requests one check
+and allows one further second for the observation. It never retries a launch.
+The snapshot can include `metadata` keyed by bundle ID with optional `name`
+and `icon`. The icon ID identifies a PNG in the private
+`~/.paperspoon/icons/` cache by bundle and version. State updates contain no
+image bytes. If an automatic PNG is damaged, remove that cache entry and
+reconnect to regenerate it.
 
 ## Ownership
 
