@@ -19,7 +19,7 @@ use ratatui::crossterm::{
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
 
-use super::listener::run_listener;
+use super::listener::{Listeners, run_listener};
 use crate::dispatch::Operator;
 use crate::live_now_playing::{LiveNowPlaying, ProviderKind};
 use crate::options::Options;
@@ -488,10 +488,11 @@ fn join_workers(workers: [std::thread::JoinHandle<()>; 3]) -> io::Result<()> {
 fn bind_servers(
     opts: &Options,
     status: &SharedStatus,
-) -> Result<(TcpListener, u16, std::thread::JoinHandle<()>), io::Error> {
+) -> Result<(Listeners, u16, std::thread::JoinHandle<()>), io::Error> {
     let listener = TcpListener::bind(("0.0.0.0", opts.port))?;
     listener.set_nonblocking(true)?;
     let tcp_port = listener.local_addr()?.port();
+    let listener = Listeners::bind(listener)?;
     let discovery_socket = discovery::bind_discovery_socket()?;
     discovery_socket.set_read_timeout(Some(Duration::from_millis(100)))?;
     let discovery_status = status.clone();

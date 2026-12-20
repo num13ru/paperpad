@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 #[cfg(target_os = "macos")]
-fn local_grant_is_revoked_without_interrupting_a_started_task() {
+fn paired_grant_is_revoked_without_interrupting_a_started_task() {
     use std::fs;
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("tasks.toml");
@@ -29,6 +29,22 @@ timeout_secs=3"#,
     assert_eq!(service.launch("paper.build"), "locked");
     assert!(service.describe().contains("/bin/") || service.describe().contains("/sh"));
     service.control('g', Some(&target));
+    assert_eq!(
+        service.launch("paper.build"),
+        "locked",
+        "legacy cannot arm real tasks"
+    );
+    let host = temp.path().join("host");
+    let client = temp.path().join("device");
+    paper_pair::init(&host).unwrap();
+    paper_pair::issue(&host, &client).unwrap();
+    let peer = paper_pair::register(&host, "test", &client, &["paper.build".into()]).unwrap();
+    service.authenticate(target.clone(), Some(peer.clone()));
+    assert_eq!(service.launch("humanping.ping"), "locked");
+    let passive =
+        crate::session::tasks::Tasks::new(deck.clone(), Some(&path), false, false).unwrap();
+    passive.authenticate(target.clone(), Some(peer.clone()));
+    assert_eq!(passive.launch("paper.build"), "locked");
     assert_eq!(service.launch("paper.build"), "reserved");
     assert_eq!(service.launch("paper.build"), "busy");
     let runs = temp.path().join("runs");
@@ -39,10 +55,14 @@ timeout_secs=3"#,
         std::thread::sleep(Duration::from_millis(10))
     }
     assert!(runs.exists());
+    paper_pair::revoke(&host, "test").unwrap();
+    assert_eq!(service.launch("paper.build"), "locked");
     deck.publish(0, &Default::default());
     let (other, _peer2) = install_connection(&listener, &current);
     service.connect(Some(other.at_viewport((640, 800))));
     service.control('g', Some(&target));
+    assert_eq!(service.launch("paper.build"), "locked");
+    service.authenticate(target.clone(), Some(peer));
     assert_eq!(service.launch("paper.build"), "locked");
     std::thread::sleep(Duration::from_millis(600));
     service.shutdown();

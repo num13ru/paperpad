@@ -45,8 +45,27 @@ fn configure_stream(stream: &TcpStream) -> Result<()> {
 }
 
 pub(super) fn connect_stream(addr: SocketAddr) -> Result<TcpStream> {
+    // Select the transport once, before the first connection. Reconnects
+    // and v3-to-v2 negotiation must never drop an established pairing.
+    static PAIRED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let dir = std::path::Path::new("/mnt/us/extensions/paperpad/pairing");
+    let paired=*PAIRED.get_or_init(||!matches!(std::fs::symlink_metadata(dir),Err(e) if e.kind()==std::io::ErrorKind::NotFound));
+    dial(addr, paired.then_some(dir))
+}
+
+fn dial(mut addr: SocketAddr, identity: Option<&std::path::Path>) -> Result<TcpStream> {
+    if identity.is_some() {
+        addr.set_port(paper_pair::PORT)
+    }
     let stream = TcpStream::connect_timeout(&addr, TCP_CONNECT_TIMEOUT)
         .context("failed to connect to PaperSpoon")?;
+    let stream = if let Some(dir) = identity {
+        let secure = paper_pair::connect(stream, dir).context("PaperSpoon pairing failed")?;
+        eprintln!("PaperSpoon: authenticated TLS 1.3 endpoint {addr}");
+        secure
+    } else {
+        stream
+    };
     configure_stream(&stream)?;
     Ok(stream)
 }

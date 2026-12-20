@@ -1,4 +1,4 @@
-//! Session-scoped local grants. No executable data enters through PPFB or the deck.
+//! Session-scoped grants. No executable data enters through PPFB or the deck.
 use super::server::FrameTarget;
 use paperspoon::{deck::Deck, operator_log};
 use serde::Deserialize;
@@ -140,6 +140,7 @@ impl Definition {
 
 #[derive(Default)]
 struct Gate {
+    peer: Option<paper_pair::Peer>,
     displayed: Option<String>,
     epoch: u64,
     display: Option<FrameTarget>,
@@ -205,11 +206,37 @@ impl Tasks {
     }
 
     pub fn connect(&self, target: Option<FrameTarget>) {
+        self.replace(target, None)
+    }
+    pub fn authenticate(&self, target: FrameTarget, peer: Option<paper_pair::Peer>) {
+        self.replace(Some(target), peer)
+    }
+    fn replace(&self, target: Option<FrameTarget>, peer: Option<paper_pair::Peer>) {
         let mut g = self.gate.lock().unwrap();
         g.display = target;
         g.epoch += 1;
         g.grants.clear();
+        if self.enabled
+            && !self.fake
+            && let Some(auth) = &peer
+            && auth.active()
+        {
+            let ids = self.deck.task_ids();
+            g.grants.extend(
+                auth.tasks()
+                    .iter()
+                    .filter(|id| self.known(id) && ids.contains(*id))
+                    .cloned(),
+            );
+        }
+        g.peer = peer;
         self.update(&g)
+    }
+    fn authorized(&self, g: &Gate, id: &str) -> bool {
+        self.enabled
+            && g.display.is_some()
+            && g.grants.contains(id)
+            && (self.fake || g.peer.as_ref().is_some_and(|p| p.allows(id)))
     }
 
     fn update(&self, g: &Gate) {
@@ -234,8 +261,13 @@ impl Tasks {
 
     pub fn describe(&self) -> String {
         let mut g = self.gate.lock().unwrap();
+        let client = match &g.peer {
+            Some(p) => format!("TLS 1.3 · {} · {} tasks | ", p.name(), g.grants.len()),
+            None if g.display.is_some() && !self.fake => "Legacy · tasks locked | ".into(),
+            None => String::new(),
+        };
         let Some(id) = self.deck.task_ids().into_iter().nth(g.selected) else {
-            return String::new();
+            return client;
         };
         let state = if !self.enabled {
             "locked (observation only)"
@@ -252,7 +284,8 @@ impl Tasks {
             .get(&id)
             .map(|d| format!("{:?} in {:?} ({}s) | ", d.argv, d.cwd, d.timeout_secs))
             .unwrap_or_default();
-        format!("Task {id} {state} | ^T next ^G arm/disarm | {definition}")
+        let controls = if self.fake { " ^G arm/disarm" } else { "" };
+        format!("{client}Task {id} {state} | ^T next{controls} | {definition}")
     }
 
     fn known(&self, id: &str) -> bool {
@@ -274,6 +307,7 @@ impl Tasks {
         let id = ids.into_iter().nth(g.selected).unwrap();
         match key {
             't' => g.selected = (g.selected + 1) % count,
+            'g' if !self.fake => operator_log::info!("Real task access is managed by paperpair"),
             'g' if g.grants.remove(&id) => {
                 g.epoch += 1;
             }
@@ -315,7 +349,7 @@ impl Tasks {
     pub fn reserve(&self, id: &str, revision: u64) -> &'static str {
         let mut g = self.gate.lock().unwrap();
         if revision != self.deck.revision()
-            || !g.grants.contains(id)
+            || !self.authorized(&g, id)
             || self.stop.load(Ordering::Acquire)
         {
             return "locked";
@@ -344,7 +378,7 @@ impl Tasks {
     fn execute(&self, id: String, run: u64, epoch: u64, revision: u64) {
         let g = self.gate.lock().unwrap();
         let result = if revision != self.deck.revision()
-            || !g.grants.contains(&id)
+            || !self.authorized(&g, &id)
             || g.epoch != epoch
             || self.stop.load(Ordering::Acquire)
         {

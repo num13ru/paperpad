@@ -2,10 +2,10 @@
 //! hello negotiation, retained-frame resend, pointer/action dispatch, and
 //! per-connection log records.
 
+pub(crate) use handshake::Listeners;
 use std::fs::OpenOptions;
 use std::io::BufReader;
 use std::net::SocketAddr;
-use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -40,7 +40,7 @@ struct Session<'a> {
 }
 
 pub(crate) fn run_listener(
-    listener: TcpListener,
+    listener: Listeners,
     options: &Options,
     current: CurrentConnection,
     frame_sender: FrameSender,
@@ -51,7 +51,7 @@ pub(crate) fn run_listener(
     let log_path = &options.log_path;
     let compression = options.compression;
     while !status.stopping() {
-        let Some(mut stream) = handshake::accept(&listener) else {
+        let Some((mut stream, peer, identity)) = listener.accept() else {
             continue;
         };
         let tracked = match status.track(&stream) {
@@ -63,9 +63,6 @@ pub(crate) fn run_listener(
                 continue;
             }
         };
-        let peer = stream
-            .peer_addr()
-            .unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], 0)));
         operator_log::info!("connected: {peer}");
 
         // A new connection has not received any application frame yet.
@@ -103,7 +100,7 @@ pub(crate) fn run_listener(
         };
         options
             .tasks
-            .connect(Some(connection_token.at_viewport(session.viewport)));
+            .authenticate(connection_token.at_viewport(session.viewport), identity);
         session.render_hello(hello);
         session.receive(
             reader,
