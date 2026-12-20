@@ -19,7 +19,19 @@ nix develop -c cargo run -p paperpair -- pair --name kindle-pw6 --allow humanpin
 nix develop -c cargo run -p paperpair -- inspect kindle-pw6
 ```
 
-Repeat `--allow ID` to grant additional tasks. Omitting it grants none.
+For a **new device**, give the complete list on one `pair` command.
+For example, to grant both ping and a trusted catalog task called
+`paper.build`, use this **in place of** the single-task pairing command above.
+
+```sh
+nix develop -c cargo run -p paperpair -- pair --name kindle-pw6 \
+  --allow humanping.ping \
+  --allow paper.build
+```
+
+Omitting all `--allow` flags grants no tasks. If the device is already
+paired, skip pairing and follow [Add a task](#add-a-task) below.
+
 The CLI generates an Ed25519 key in a private temporary directory, copies
 the client key, certificate and pinned host certificate over MTP with
 readback verification, and removes the staging directory on normal exit.
@@ -32,6 +44,60 @@ lists under `$XDG_CONFIG_HOME/paperspoon/pairing`, defaulting to
 `~/.config/paperspoon/pairing`. Keep the directory owner-only. Use
 `PAPERPAIR_STORE` for a separate store in both PaperSpoon and paperpair.
 Keep identities out of version control and application logs.
+
+## Add a task
+
+For an already paired Kindle, stop PaperSpoon first. If the task is
+already in both the catalog and the deck, skip to step 3 with its ID.
+
+**1. Define the command.** Append this block to your existing
+`.tmp/deck-tasks/catalog.toml`. Keep the existing `version = 1` at the top.
+
+```toml
+[[tasks]]
+id = "example.timestamp"
+argv = ["/bin/sh", "-c", "/bin/date >> timestamps.log"]
+cwd = "."
+timeout_secs = 3
+```
+
+**2. Add a button.** In `.tmp/deck-tasks/deck.toml`, insert this under
+the desired `[[pages]]` entry, before the next page. Use a free slot
+on that page, such as slot 1 on Dev. Keep `argv` in the catalog.
+
+```toml
+[[pages.keys]]
+slot = 1
+kind = "task"
+id = "example.timestamp"
+label = "Timestamp"
+```
+
+**3. Grant access on the Mac.** The CLI has no incremental grant command.
+You can edit the existing device's private task list directly without USB
+or replacing its keys. For the default store, run
+
+```sh
+nvim ~/.config/paperspoon/pairing/devices/kindle-pw6/tasks
+```
+
+If you set `PAPERPAIR_STORE` or `XDG_CONFIG_HOME`, adjust the path to match PaperSpoon's store.
+
+Keep each grant you want and add one exact ID per line, without quotes,
+comments or blank lines. For example, to keep ping and enable Timestamp,
+save these two lines. To enable an existing `paper.build` button instead
+of Timestamp, use `paper.build` on the second line.
+
+```text
+humanping.ping
+example.timestamp
+```
+
+**4. Verify and reconnect.** Run `nix develop -c cargo run -p paperpair -- inspect kindle-pw6`
+and check the listed IDs. [Restart PaperSpoon](#run) and reconnect PaperPad
+so the new session loads the grants. Tap **Timestamp** once and check
+`tail -1 .tmp/deck-tasks/timestamps.log` on the Mac. The working directory
+is relative to the catalog, so the file appears beside it.
 
 ## Run
 
@@ -107,7 +173,7 @@ nix develop -c cargo run -p paperpair -- revoke kindle-pw6
 
 Revocation removes the grant, blocks subsequent launches and closes the
 active TLS stream on its next trust check (normally within 200 ms). An
-already running task can finish. To rotate or change permissions, revoke
+already running task can finish. To rotate credentials, revoke
 first and then pair again with the same name and `--replace` plus the new
 allowlist. This overwrites that Kindle's credentials. If MTP fails, the
 CLI revokes the attempted enrollment. Inspect the store and device before
