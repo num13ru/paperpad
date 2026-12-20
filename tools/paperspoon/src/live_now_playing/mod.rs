@@ -1,6 +1,8 @@
 //! Owns the live mode and coordinates media, artwork, and framebuffer workers.
 
+mod embedded;
 mod media;
+pub(crate) use embedded::Projection;
 mod render;
 
 use media::{artwork_loop, media_loop};
@@ -44,6 +46,9 @@ impl ProviderKind {
 }
 
 pub(crate) struct LiveNowPlaying {
+    fullscreen: AtomicBool,
+    embedded: AtomicBool,
+    allow_commands: bool,
     provider: ProviderKind,
     progress_interval: Duration,
     frames: FrameSender,
@@ -60,6 +65,7 @@ struct Session {
 }
 
 enum MediaWork {
+    Embedded(embedded::Request),
     Command {
         target_revision: u64,
         track_revision: u64,
@@ -118,8 +124,10 @@ struct State {
 }
 
 impl State {
-    fn describe(&self) -> String {
-        let client = if self.target.is_some() {
+    fn describe(&self, fullscreen: bool) -> String {
+        let client = if !fullscreen {
+            "deck"
+        } else if self.target.is_some() {
             "Gray8 connected"
         } else {
             "waiting for Gray8"
@@ -325,6 +333,9 @@ impl LiveNowPlaying {
         log_path: String,
     ) -> Self {
         Self {
+            fullscreen: AtomicBool::new(false),
+            embedded: AtomicBool::new(false),
+            allow_commands: true,
             provider,
             progress_interval,
             frames,
@@ -335,25 +346,44 @@ impl LiveNowPlaying {
         }
     }
 
+    pub(crate) fn forwarding(mut self, enabled: bool) -> Self {
+        self.allow_commands = enabled || self.provider == ProviderKind::Fake;
+        self
+    }
     pub(crate) fn start(&self) -> Result<(), String> {
+        self.ensure(true)
+    }
+    fn ensure(&self, fullscreen: bool) -> Result<(), String> {
         let _lifecycle = self.lifecycle.lock().expect("Now Playing lifecycle");
         if self.shutting_down.load(Ordering::Relaxed) {
             return Err("PaperSpoon is shutting down".into());
         }
         let mut slot = self.session.lock().expect("Now Playing session");
-        if slot.is_some() {
+        if let Some(session) = slot.as_ref() {
+            if fullscreen {
+                self.frames.set_live_active(true);
+                self.fullscreen.store(true, Ordering::Release);
+                let mut state = session.shared.state.lock().unwrap();
+                if state.set_target(self.target()) {
+                    session.shared.changed.notify_all()
+                }
+            } else {
+                self.embedded.store(true, Ordering::Release)
+            }
             return Ok(());
         }
         let media = self.provider.create()?;
         let artwork = self.provider.create()?;
         let shared = Arc::new(Shared {
             cancel: AtomicBool::new(false),
-            state: Mutex::new(State::new(self.target())),
+            state: Mutex::new(State::new(if fullscreen { self.target() } else { None })),
             changed: Condvar::new(),
             log_path: self.log_path.clone(),
         });
         let (work, receiver) = mpsc::sync_channel(MEDIA_QUEUE_CAPACITY);
-        self.frames.set_live_active(true);
+        self.fullscreen.store(fullscreen, Ordering::Release);
+        self.embedded.store(!fullscreen, Ordering::Release);
+        self.frames.set_live_active(fullscreen);
         let workers = [
             spawn_worker("paperspoon-media", &shared, move |shared| {
                 media_loop(&shared, media, receiver)
@@ -377,6 +407,17 @@ impl LiveNowPlaying {
 
     pub(crate) fn stop(&self) -> bool {
         let _lifecycle = self.lifecycle.lock().expect("Now Playing lifecycle");
+        let active = self.fullscreen.swap(false, Ordering::AcqRel);
+        if self.embedded.load(Ordering::Acquire) && !self.shutting_down.load(Ordering::Acquire) {
+            if active {
+                if let Some(session) = self.session.lock().unwrap().as_ref() {
+                    session.shared.state.lock().unwrap().set_target(None);
+                    session.shared.changed.notify_all();
+                }
+                self.frames.set_live_active(false);
+            }
+            return active;
+        }
         let session = self.session.lock().expect("Now Playing session").take();
         let Some(Session {
             shared,
@@ -413,6 +454,9 @@ impl LiveNowPlaying {
     // Called only after the server installs, resizes, or clears its current connection.
     pub(crate) fn connection_changed(&self) -> bool {
         let slot = self.session.lock().expect("Now Playing session");
+        if !self.fullscreen.load(Ordering::Acquire) {
+            return false;
+        }
         let Some(session) = slot.as_ref() else {
             return false;
         };
@@ -445,7 +489,8 @@ impl LiveNowPlaying {
             session.shared.changed.notify_all();
         }
         drop(state);
-        if let Some(command) = command
+        if self.allow_commands
+            && let Some(command) = command
             && let Err(error) = session.work.try_send(command)
         {
             operator_log::error!("Now Playing input: {error}");
@@ -459,7 +504,7 @@ impl LiveNowPlaying {
             return "Now Playing stopped".into();
         };
         let state = session.shared.state.lock().expect("Now Playing state");
-        state.describe()
+        state.describe(self.fullscreen.load(Ordering::Acquire))
     }
 
     pub(crate) fn try_status(&self) -> Option<String> {
@@ -468,7 +513,7 @@ impl LiveNowPlaying {
             return Some("Now Playing stopped".into());
         };
         let state = session.shared.state.try_lock().ok()?;
-        Some(state.describe())
+        Some(state.describe(self.fullscreen.load(Ordering::Acquire)))
     }
 
     pub(crate) fn refresh(&self) -> Result<(), String> {

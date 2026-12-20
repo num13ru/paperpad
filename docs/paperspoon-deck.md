@@ -37,6 +37,88 @@ status marks. Hiding requires Hammerspoon to be able to control the frontmost
 app. If hiding fails, check macOS Accessibility permissions and the operator
 log. No deck operation quits an application.
 
+## Pages and live changes
+
+[Pages](../tools/paperspoon/examples/deck-pages.toml) uses one grid and
+`[[pages]]` with nested `[[pages.keys]]`. Top-level `[[keys]]` still gives one
+implicit page. Use one form per file. The first page is home unless
+`default_page` names another. Page IDs and exact profile bundle selectors
+must each be unique. Buttons can repeat across pages.
+
+Automatic mode applies the first focus snapshot immediately, then waits for
+150 ms of stable focus before choosing the matching profile or home.
+PaperSpoon subscribes to the union of apps and selectors on all pages and
+uses the existing focused app observation. A page tap pins even the current
+page. Ctrl+B pins home. Follow or Ctrl+Y clears the pin and immediately uses
+the latest known focus, defaulting to home. Losing Lua keeps the page and
+disables remote controls. Local navigation and authorized tasks still work.
+
+PaperSpoon polls the deck directory entry every 40 ms and waits 200 ms
+after changes, including rename saves. Ctrl+R requests a fresh read.
+Consult the console log for file and validation errors. The last valid deck
+stays active until a complete replacement passes. A surviving pin persists.
+Changing the subscription starts a fresh generation. A URL session rejects
+changes requiring a socket until restart. A socket session keeps its provider.
+Restart to switch providers or replace a catalog.
+
+## Output mute and tasks
+
+[Controls](../tools/paperspoon/examples/deck-controls.toml) repeats the
+default output mute key. Both copies use one observation. `[x]` means muted,
+`[ ]` means sound, `...` pending and `!` failure. Unknown and unavailable
+outputs cannot be tapped. The v1 subscribe and snapshot optionally negotiate
+`audio.output_muted` in `capabilities`. Only then can `toggle.state` share the
+app sequence. Older peers keep app behavior. Writes name the observed UID
+and desired state. Readback confirms the mark. When another global audio
+watcher is active the bridge leaves it alone and reconciles on heartbeat.
+
+Tasks start locked. PPFB has no persistent device identity. Only arm on a
+trusted network with a trusted client. Any client controlling that session
+can trigger an armed key. Use a private, operator-owned catalog (mode 0600
+in a private directory), trusted executables, PATH and working tree. A build
+can execute project code. Keep secrets out of arguments shown in the console.
+
+For example, save this as `.tmp/tasks.toml` in the checkout and launch in
+the pinned shell with `--task-catalog=.tmp/tasks.toml`. Omit the fake deck
+flag and remove `--no-forward-url` only when real effects are intended.
+
+```toml
+version = 1
+[[tasks]]
+id = "paper.build"
+argv = ["cargo", "build", "--locked", "-p", "paperspoon"]
+cwd = ".."
+timeout_secs = 300
+```
+
+The host resolves the executable once at startup and resolves cwd relative
+to the catalog. Ctrl+T selects the task. Check the client, arguments and
+directory, then Ctrl+G arms or disarms that task for this display connection.
+Disconnect, replacement, binding changes and shutdown revoke authorization.
+Switching pages or losing Lua preserves it. A launched task can finish after
+disconnect. The single worker rejects concurrent starts. It spawns directly
+with null standard streams and shows only status and exit code. Timeout and
+shutdown terminate its process group. Detached descendants can escape that
+group, so use cooperative programs. Fake mode ignores catalog files and
+simulates paper.build. Ctrl+O cycles success, failure and timeout.
+
+## Embedded playback
+
+[Workspace](../tools/paperspoon/examples/deck-workspace.toml) demonstrates
+positive `col_span` and `row_span`, each defaulting to one. The anchor owns
+all covered cells and internal gaps. Overlap and wrapping are invalid.
+The `now_playing` widget shares the full-screen playback source and artwork.
+It updates playing progress at most once per second while visible. Metadata
+and input can redraw immediately. Tap Play or Pause, or press and release
+within the bar to seek. Hidden controls are inert. Use `--now-playing-fake`
+with a fake deck. Otherwise the fake deck leaves the widget unavailable.
+
+## Rollback
+
+Restart with `--deck=tools/paperspoon/examples/deck.toml`, the prior
+provider and forwarding flags, and no catalog. Omit the explicit deck and
+move any default TOML aside to restore the numbered grid.
+
 ## Local bridge
 
 Action-only decks default to the existing Hammerspoon URL handler. Successful
@@ -95,17 +177,29 @@ reconnect to regenerate it.
 
 ## Ownership
 
-```text
-Before
-  static labels → application renderer
-  button numbers → action switch → URL
-
-Deck
-  validated slots → shared deck snapshot ← provider worker ↔ Lua or fake
-          ↓                  ↓                     ↑
-    session hit test    frame sender          bounded command queue
-          └────────────────────────────────────────┘
+```mermaid
+flowchart LR
+  subgraph Earlier
+    Slot --> Queue --> Lookup[Provider resolves slot]
+  end
+  subgraph Current
+    Book[Validated pages] --> View[Presented layout]
+    View --> Tap[Capture and validate intent]
+    Tap --> Local[Navigation and task gate]
+    Tap --> Provider[App and mute worker]
+    Tap --> Media[Shared playback session]
+    Local --> View
+    Media --> View
+    Provider --> View
+    View --> Sender[Frame sender]
+    Media --> Sender
+    Video --> Sender
+  end
 ```
+
+The sender tracks the successfully presented client and viewport. A structural
+change invalidates held actions. Cosmetic updates preserve them. PPFB cannot
+confirm when a physical E-Ink refresh has finished.
 
 Only the session tracks physical contact. The frame sender retains a copy of
 the presentation for cosmetic redraws on the same connection and viewport.

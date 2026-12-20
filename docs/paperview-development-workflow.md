@@ -21,6 +21,37 @@ mode can send viewport-relative PPFB pointer input for application testing.
 If TCP port 5581 is already occupied, choose another nonzero port and use it in
 both terminal commands.
 
+## Deck walkthrough
+
+Use the [README launch example](../README.md#preview-an-application-deck)
+in a terminal. For edit tests copy the workspace example to a disposable
+file and pass that path to `--deck`. Leave any existing display session
+alone until it is safe to replace. UDP discovery still uses port 5580 even
+with a different TCP port. In a second terminal run
+
+```sh
+mkdir -p .tmp/deck-frames
+nix develop -c cargo run -p paperview -- \
+  --host 127.0.0.1 --port 5581 --viewport 1272x1624 \
+  --interactive --save-dir .tmp/deck-frames
+```
+
+1. Use F1 to select kitty and F2 to focus. Check Dev appears. Ctrl+G
+   arms the simulated build. Tap twice quickly and look for one result.
+   Ctrl+O changes the simulated outcome. F7 disconnects or restores Lua.
+2. Tap Music. Seek near either end, pause and wait, then resume.
+   Change tracks using the fake media controls during a press and check
+   the log for a cancelled seek. Tap Home and check the same build result.
+3. Use F9 to change mute, F10 for unsupported output and F11 to change
+   devices. F6 simulates refusal and F12 drops replies. Press S to export
+   representative source frames. Check Follow resumes automatic selection.
+4. Save malformed TOML and confirm the last working page remains usable.
+   Correct the file and verify the replacement. Ctrl+R retries a read.
+   Check video and full-screen playback return to the current page.
+
+See the [verification record](deck-verification.md) for measured frame
+counts. PaperView does not establish physical E-Ink refresh timing.
+
 ## Terminal 1: start PaperSpoon
 
 Keep the two append-style logs outside the repository:

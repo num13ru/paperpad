@@ -134,7 +134,7 @@ fn run_tui_event_loop(
 
         if event::poll(Duration::from_millis(50))? {
             dirty = true;
-            if let Some(effect) = read_input(app, &mut hits, provider)?
+            if let Some(effect) = read_input(app, &mut hits, provider, display.target.as_ref())?
                 && apply_effect(
                     app,
                     command_tx,
@@ -151,7 +151,7 @@ fn run_tui_event_loop(
         let now = Instant::now();
         if now.duration_since(last_status_poll) >= Duration::from_millis(100) {
             last_status_poll = now;
-            dirty |= display.poll(app, status, live, header);
+            dirty |= display.poll(app, status, live, header, &provider.summary());
         }
 
         if now.duration_since(last_render) >= Duration::from_millis(50) {
@@ -194,14 +194,22 @@ fn read_input(
     app: &mut TuiApp,
     hits: &mut view::HitAreas,
     provider: &super::provider::Worker,
+    visible: Option<&FrameTarget>,
 ) -> Result<Option<TuiEffect>, io::Error> {
     let effect = match event::read()? {
         Event::Key(key) => {
+            if key.kind == event::KeyEventKind::Press
+                && key.modifiers.contains(event::KeyModifiers::CONTROL)
+                && let event::KeyCode::Char(c @ ('t' | 'g' | 'o' | 'b' | 'y' | 'r')) = key.code
+            {
+                provider.local(c, visible);
+                return Ok(None);
+            }
             if key.kind != event::KeyEventKind::Release && keys::is_ctrl_c(key) {
                 return Ok(Some(TuiEffect::Quit));
             }
             if key.kind != event::KeyEventKind::Release
-                && let event::KeyCode::F(n @ 1..=8) = key.code
+                && let event::KeyCode::F(n @ 1..=12) = key.code
                 && provider.control(n)
             {
                 return Ok(None);
@@ -335,6 +343,7 @@ impl ConsoleDisplay {
         status: &SharedStatus,
         live: &LiveNowPlaying,
         header: &str,
+        tasks: &str,
     ) -> bool {
         let Self {
             target: visible_target,
@@ -365,6 +374,7 @@ impl ConsoleDisplay {
         } else {
             ("Disconnected", live_status.clone())
         };
+        let details = format!("{tasks}{details}");
         *visible_target = display.map(|display| display.target);
         if *last_header != (connection, details.clone()) {
             app.set_header(header, connection);
@@ -385,14 +395,17 @@ pub(crate) fn run(opts: Options) -> io::Result<()> {
 
     let current = CurrentConnection::default();
     let frame_sender = FrameSender::new(current.clone());
-    let deck_worker = super::provider::Worker::start(&opts, frame_sender.clone())?;
+    let live = Arc::new(
+        LiveNowPlaying::new(
+            frame_sender.clone(),
+            opts.live_provider,
+            opts.progress_interval,
+            opts.log_path.clone(),
+        )
+        .forwarding(opts.forward_url),
+    );
+    let deck_worker = super::provider::Worker::start(&opts, frame_sender.clone(), live.clone())?;
     let (listener, tcp_port, discovery_worker) = bind_servers(&opts, &status)?;
-    let live = Arc::new(LiveNowPlaying::new(
-        frame_sender.clone(),
-        opts.live_provider,
-        opts.progress_interval,
-        opts.log_path.clone(),
-    ));
 
     let (application_viewport_tx, application_viewport_rx) = mpsc::channel();
     let operator = Operator {

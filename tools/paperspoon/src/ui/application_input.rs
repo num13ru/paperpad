@@ -5,6 +5,7 @@ use paper_protocol::{V2Pointer, V2PointerPhase};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ApplicationActivation {
+    pub intent: crate::deck::Intent,
     pub button_id: u8,
     pub action_id: String,
 }
@@ -27,6 +28,7 @@ enum ContactState {
 /// Tracks one remote primary contact against the last host-rendered UI frame.
 #[derive(Debug, Default)]
 pub struct ApplicationInput {
+    armed: Option<crate::deck::Intent>,
     armed_deck: std::sync::Weak<crate::deck::Deck>,
     viewport: Option<(u16, u16)>,
     contact: ContactState,
@@ -42,6 +44,7 @@ impl ApplicationInput {
     pub fn set_viewport(&mut self, ui: &mut ApplicationUi, viewport: Option<(u16, u16)>) -> bool {
         self.viewport = viewport.filter(|(width, height)| *width > 0 && *height > 0);
         self.contact = ContactState::Idle;
+        self.armed = None;
         ui.set_pressed_button(None)
     }
 
@@ -62,8 +65,10 @@ impl ApplicationInput {
         let activation = match pointer.phase() {
             V2PointerPhase::Down => {
                 self.armed_deck = ui.revision();
+                self.armed = hit.and_then(|slot| ui.at(slot, pointer.x(), pointer.y(), false));
                 self.contact = match self.contact {
                     ContactState::Idle => hit
+                        .filter(|_| self.armed.is_some())
                         .map(ContactState::Armed)
                         .unwrap_or(ContactState::Cancelled),
                     ContactState::Armed(_) | ContactState::Cancelled => ContactState::Cancelled,
@@ -75,12 +80,19 @@ impl ApplicationInput {
                     (ContactState::Armed(armed_id), Some(released_id))
                         if armed_id == released_id =>
                     {
-                        ui.resolve(&self.armed_deck, armed_id).map(|action_id| {
-                            ApplicationActivation {
+                        self.armed
+                            .take()
+                            .filter(|intent| {
+                                self.armed_deck.ptr_eq(&ui.revision())
+                                    && ui.at(armed_id, pointer.x(), pointer.y(), false).as_ref()
+                                        == Some(intent)
+                            })
+                            .and_then(|_| ui.at(armed_id, pointer.x(), pointer.y(), true))
+                            .map(|intent| ApplicationActivation {
                                 button_id: armed_id,
-                                action_id,
-                            }
-                        })
+                                action_id: intent.target.id().into(),
+                                intent,
+                            })
                     }
                     _ => None,
                 };
@@ -103,6 +115,37 @@ impl ApplicationInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mute_hold_cancels_on_device_switch() {
+        use crate::deck::{Audio, Deck, Snapshot};
+        let deck = std::sync::Arc::new(
+            Deck::parse(include_str!("../../examples/deck-controls.toml")).unwrap(),
+        );
+        let mut ui = ApplicationUi::new(deck.clone());
+        let mut input = tracker(&mut ui);
+        for uid in ["speaker", "headset"] {
+            let snapshot = Snapshot {
+                audio: Audio::Known {
+                    uid: uid.into(),
+                    muted: uid == "headset",
+                },
+                ..Default::default()
+            };
+            deck.publish(1, &snapshot);
+            ui = ui.latest();
+            let layout = ui.layout(1272, 1624).unwrap();
+            assert_eq!(layout.buttons[1].detail, layout.buttons[3].detail);
+            if uid == "speaker" {
+                input.handle_pointer(&mut ui, pointer(V2PointerPhase::Down, 500, 140));
+            }
+        }
+        assert!(
+            input
+                .handle_pointer(&mut ui, pointer(V2PointerPhase::Up, 500, 140))
+                .activation
+                .is_none()
+        );
+    }
 
     const VIEWPORT: (u16, u16) = (1272, 1624);
 
@@ -116,6 +159,77 @@ mod tests {
         input
     }
 
+    #[test]
+    fn player_controls_are_track_scoped() {
+        use crate::deck::{Deck, Panel};
+        let deck = std::sync::Arc::new(
+            Deck::parse(include_str!("../../examples/deck-workspace.toml")).unwrap(),
+        );
+        deck.navigate(0, Some("music"));
+        let mut panel = Panel {
+            track: Some(("song".into(), 1)),
+            progress: Some(0),
+            ..Default::default()
+        };
+        deck.player(panel.clone());
+        let mut ui = ApplicationUi::new(deck.clone());
+        let mut input = tracker(&mut ui);
+        let layout = ui.layout(1272, 1624).unwrap();
+        let bar = layout.buttons[0].player.as_ref().unwrap().seek.unwrap();
+        let right = bar.x + bar.width - 1;
+        let down = pointer(V2PointerPhase::Down, bar.x, bar.y);
+        for (x, value) in [(right, 65535), (bar.x, 0)] {
+            input.handle_pointer(&mut ui, down);
+            let up = pointer(V2PointerPhase::Up, x, bar.y);
+            let tap = input.handle_pointer(&mut ui, up).activation.unwrap();
+            assert_eq!(tap.intent.media.unwrap().seek, Some(value));
+            assert!(input.handle_pointer(&mut ui, up).activation.is_none());
+        }
+        input.handle_pointer(&mut ui, down);
+        panel.track = Some(("next".into(), 2));
+        deck.player(panel.clone());
+        ui = ui.latest();
+        assert!(
+            input
+                .handle_pointer(&mut ui, pointer(V2PointerPhase::Up, right, bar.y))
+                .activation
+                .is_none()
+        );
+        input.handle_pointer(&mut ui, pointer(V2PointerPhase::Down, 60, 960));
+        panel.progress = Some(300);
+        deck.player(panel);
+        ui = ui.latest();
+        assert_eq!(
+            input
+                .handle_pointer(&mut ui, pointer(V2PointerPhase::Up, 60, 960))
+                .activation
+                .unwrap()
+                .action_id,
+            "home"
+        );
+    }
+    #[test]
+    fn held_slot_follows_only_cosmetic_reloads() {
+        use crate::deck::Deck;
+        let pages = include_str!("../../examples/deck-pages.toml");
+        let deck = std::sync::Arc::new(Deck::parse(pages).unwrap());
+        let mut ui = ApplicationUi::new(deck.clone());
+        let mut input = tracker(&mut ui);
+        for cancel in [false, true] {
+            input.handle_pointer(&mut ui, pointer(V2PointerPhase::Down, 60, 90));
+            if cancel {
+                deck.navigate(0, Some("dev"));
+            } else {
+                deck.install(
+                    Deck::parse(&pages.replace("Dev", "Work")).unwrap(),
+                    &mut Default::default(),
+                );
+            }
+            ui = ui.latest();
+            let result = input.handle_pointer(&mut ui, pointer(V2PointerPhase::Up, 60, 90));
+            assert_eq!(result.activation.is_none(), cancel);
+        }
+    }
     #[test]
     fn every_button_resolves_to_its_host_owned_action() {
         let mut ui = ApplicationUi::default();
@@ -152,6 +266,7 @@ mod tests {
                 ApplicationInputResult {
                     activation: Some(ApplicationActivation {
                         button_id: button.id,
+                        intent: ui.capture(button.id).unwrap(),
                         action_id: action_id.into(),
                     }),
                     pressed_button: None,

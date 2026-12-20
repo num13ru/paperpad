@@ -18,6 +18,7 @@ pub(crate) const FORWARD_TO_HAMMERSPOON: bool = true;
 /// Parsed command line.
 #[derive(Debug)]
 pub(crate) struct Options {
+    pub(crate) tasks: crate::session::tasks::Tasks,
     pub(crate) provider: DeckProvider,
     pub(crate) deck: std::sync::Arc<paperspoon::deck::Deck>,
     pub(crate) port: u16,
@@ -77,9 +78,13 @@ pub(crate) fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut video = VideoSettings::default();
     let mut deck = None;
     let mut provider = None;
+    let mut catalog = None;
     let positional = args.iter().skip(1);
     for arg in positional {
         match arg.as_str() {
+            value if value.starts_with("--task-catalog=") => {
+                catalog = Some(std::path::Path::new(&value[15..]))
+            }
             "--deck-provider=fake" => provider = Some(DeckProvider::Fake),
             "--deck-provider=hammerspoon" => provider = Some(DeckProvider::Hammerspoon),
             value if value.starts_with("--deck=") => deck = Some(std::path::Path::new(&value[7..])),
@@ -102,15 +107,23 @@ pub(crate) fn parse_options(args: &[String]) -> Result<Options, String> {
     }
     let deck = paperspoon::deck::Deck::load(deck)?;
     let provider = provider.unwrap_or_else(|| {
-        if deck.bundles().is_empty() {
+        if deck.bundles().is_empty() && !deck.audio_enabled() {
             DeckProvider::Url
         } else {
             DeckProvider::Hammerspoon
         }
     });
+    let deck = std::sync::Arc::new(deck);
+    let tasks = crate::session::tasks::Tasks::new(
+        deck.clone(),
+        catalog,
+        provider == DeckProvider::Fake,
+        forward_url,
+    )?;
     Ok(Options {
+        tasks,
         provider,
-        deck: deck.into(),
+        deck,
         port,
         log_path,
         latency_log_path,

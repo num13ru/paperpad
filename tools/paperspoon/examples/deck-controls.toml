@@ -1,0 +1,28 @@
+version = 1
+
+[grid]
+columns = 3
+rows = 2
+
+[[keys]]
+slot = 1
+kind = "app"
+bundle_id = "net.kovidgoyal.kitty"
+
+[[keys]]
+slot = 2
+kind = "toggle"
+id = "audio.output_muted"
+label = "Mute"
+
+[[keys]]
+slot = 3
+kind = "task"
+id = "paper.build"
+label = "Build"
+
+[[keys]]
+slot = 5
+kind = "toggle"
+id = "audio.output_muted"
+label = "Output"
