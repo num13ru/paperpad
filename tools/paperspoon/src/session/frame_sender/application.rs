@@ -34,6 +34,30 @@ pub(crate) fn replace_application_frame(
 }
 
 impl FrameSender {
+    /// Replay only the current application presentation, including its press feedback.
+    /// A cosmetic update never publishes a viewport change to the input tracker.
+    pub(crate) fn refresh_deck(&self) -> Result<ApplicationSend, String> {
+        let mut state = self.state.lock().expect("frame sender lock");
+        if state.live_active
+            || !matches!(
+                state.authoritative,
+                Some(AuthoritativeFrame::Application { .. })
+            )
+        {
+            return Ok(ApplicationSend::Unchanged);
+        }
+        let Some((target, ui)) = state.application_display.clone() else {
+            return Ok(ApplicationSend::NoConnection);
+        };
+        if !self
+            .frame_target(PixelFormat::Mono1)
+            .is_ok_and(|now| now.is_same(&target))
+        {
+            return Ok(ApplicationSend::NoConnection);
+        }
+        self.send_application_locked(&mut state, &ui, target.viewport(), true, Some(&target))
+    }
+
     pub(crate) fn send_application(
         &self,
         ui: &ApplicationUi,
@@ -87,6 +111,7 @@ impl FrameSender {
         {
             return Ok(ApplicationSend::Unchanged);
         }
+        let display = self.frame_target(PixelFormat::Mono1).ok();
         let sent = self.send_locked(
             state,
             PixelFormat::Mono1,
@@ -99,6 +124,7 @@ impl FrameSender {
         )?;
         match sent {
             Some(sent) => {
+                state.application_display = display.map(|target| (target, ui.clone()));
                 state.last_application_frame = Some(candidate);
                 Ok(ApplicationSend::Sent(sent))
             }

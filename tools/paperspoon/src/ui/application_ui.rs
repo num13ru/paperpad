@@ -54,6 +54,7 @@ pub struct TextRun<'a> {
 /// One host-owned application button. Exit is intentionally not represented.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ButtonLayout<'a> {
+    pub app: Option<crate::deck::Status>,
     pub id: u8,
     pub bounds: Rect,
     pub label: TextRun<'a>,
@@ -72,7 +73,7 @@ pub struct ApplicationLayout<'a> {
 }
 
 /// Host-owned application state, independent from transport and rendering.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ApplicationUi {
     deck: Arc<Deck>,
     geometry: RefCell<Geometry>,
@@ -96,7 +97,7 @@ impl ApplicationUi {
         if !revision.ptr_eq(&self.revision()) {
             return None;
         }
-        Some(self.deck.buttons.get(&slot)?.id.clone())
+        Some(self.deck.target(slot)?.0.to_owned())
     }
 
     pub(crate) fn hit(&self, width: u16, height: u16, x: u16, y: u16) -> Option<u8> {
@@ -158,6 +159,7 @@ impl ApplicationUi {
         });
         let title_x = TITLE_X.min(width - 1);
 
+        let snapshot = self.deck.snapshot();
         Some(ApplicationLayout {
             width,
             height,
@@ -183,6 +185,9 @@ impl ApplicationUi {
                 .cells
                 .iter()
                 .map(|&(id, bounds)| ButtonLayout {
+                    app: self.deck.target(id).and_then(|(bundle, app)| {
+                        app.map(|_| snapshot.apps.get(bundle).copied().unwrap_or_default())
+                    }),
                     id,
                     bounds,
                     pressed: self.pressed_button == Some(id),
@@ -196,7 +201,7 @@ impl ApplicationUi {
                         } else {
                             TextOverflow::Ellipsis
                         },
-                        text: &self.deck.buttons[&id].label,
+                        text: self.deck.label(id),
                     },
                 })
                 .collect(),
@@ -206,7 +211,7 @@ impl ApplicationUi {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Geometry {
     size: (u16, u16),
     cells: Vec<(u8, Rect)>,
@@ -219,8 +224,8 @@ fn button_grid(width: u16, height: u16, deck: &Deck) -> Vec<(u8, Rect)> {
     };
     let row_gap = CELL_MARGIN * 2;
     let inner_width = width - CELL_MARGIN * 2;
-    let mut buttons = Vec::with_capacity(deck.buttons.len());
-    for &id in deck.buttons.keys() {
+    let mut buttons = Vec::with_capacity(deck.slots().len());
+    for id in deck.slots() {
         let index = u16::from(id) - 1;
         let (row, column) = (index / columns, index % columns);
         let x = if columns == 1 {

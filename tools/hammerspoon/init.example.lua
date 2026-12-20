@@ -113,6 +113,10 @@ local function dispatchAction(actionId)
     hs.notify.new({ title = "PaperPad", informativeText = "Unknown action: " .. actionId }):send()
 end
 
+-- Optional Deck bridge. Copy paperpad_deck.lua beside init.lua and uncomment.
+-- if paperpadDeck then paperpadDeck.stop() end
+-- paperpadDeck = require("paperpad_deck").start(ACTION_DISPATCH)
+
 
 
 -- React to `hammerspoon://paperpad?action=<id>` URL events from paperspoon.

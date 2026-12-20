@@ -1,4 +1,6 @@
 use serde::Deserialize;
+mod state;
+pub use state::*;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,20 +66,41 @@ struct Grid {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Key {
-    Action { slot: u8, id: String, label: String },
+    Action {
+        slot: u8,
+        id: String,
+        label: String,
+    },
+    App {
+        slot: u8,
+        bundle_id: String,
+        label: Option<String>,
+        #[serde(default)]
+        when_active: WhenActive,
+    },
+}
+
+#[derive(Debug, Default, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WhenActive {
+    #[default]
+    Keep,
+    Hide,
 }
 
 #[derive(Debug)]
-pub(crate) struct Button {
+struct Button {
+    app: Option<WhenActive>,
     pub id: String,
     pub label: String,
 }
 
 #[derive(Debug)]
 pub struct Deck {
+    state: state::Shared,
     pub(crate) columns: u16,
     pub(crate) rows: u16,
-    pub(crate) buttons: BTreeMap<u8, Button>,
+    buttons: BTreeMap<u8, Button>,
     pub(crate) builtin: bool,
 }
 
@@ -100,6 +123,7 @@ impl Default for Deck {
                 (
                     slot,
                     Button {
+                        app: None,
                         id: id.into(),
                         label: slot.to_string(),
                     },
@@ -111,11 +135,20 @@ impl Default for Deck {
             rows: 3,
             buttons,
             builtin: true,
+            state: Default::default(),
         }
     }
 }
 
 impl Deck {
+    pub(crate) fn slots(&self) -> impl ExactSizeIterator<Item = u8> + '_ {
+        self.buttons.keys().copied()
+    }
+
+    pub(crate) fn label(&self, slot: u8) -> &str {
+        &self.buttons[&slot].label
+    }
+
     pub fn load(explicit: Option<&Path>) -> Result<Self, String> {
         let default = env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -155,10 +188,33 @@ impl Config {
         let mut buttons = BTreeMap::new();
         for key in self.keys {
             let (slot, button) = match key {
-                Key::Action { slot, id, label } => (slot, Button { id, label }),
+                Key::Action { slot, id, label } => (
+                    slot,
+                    Button {
+                        id,
+                        label,
+                        app: None,
+                    },
+                ),
+                Key::App {
+                    slot,
+                    bundle_id,
+                    label,
+                    when_active,
+                } => (
+                    slot,
+                    Button {
+                        label: label.unwrap_or_else(|| {
+                            bundle_id.rsplit('.').next().unwrap_or_default().into()
+                        }),
+                        id: bundle_id,
+                        app: Some(when_active),
+                    },
+                ),
             };
             // Only URL-unreserved ASCII. Trace query values are integers.
             if button.id.is_empty()
+                || button.id.len() > 255
                 || !button
                     .id
                     .bytes()
@@ -178,6 +234,7 @@ impl Config {
             rows: rows.into(),
             buttons,
             builtin: false,
+            state: Default::default(),
         })
     }
 }

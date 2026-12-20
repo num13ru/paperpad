@@ -30,6 +30,7 @@ pub(crate) struct FrameSender {
 }
 
 pub(crate) struct FrameSenderState {
+    application_display: Option<(FrameTarget, ApplicationUi)>,
     pub(crate) next_frame_id: u64,
     pub(crate) live_active: bool,
     pub(crate) authoritative: Option<AuthoritativeFrame>,
@@ -113,6 +114,7 @@ impl FrameSender {
         Self {
             current,
             state: Arc::new(Mutex::new(FrameSenderState {
+                application_display: None,
                 next_frame_id: 1,
                 live_active: false,
                 authoritative: None,

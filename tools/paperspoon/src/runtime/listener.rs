@@ -30,7 +30,7 @@ use crate::session::server::{ConnectionToken, CurrentConnection, SharedStatus, T
 struct Session<'a> {
     frame_sender: &'a FrameSender,
     live: &'a LiveNowPlaying,
-    forward_url_actions: bool,
+    options: &'a Options,
     peer: SocketAddr,
     file: std::fs::File,
     ui: ApplicationUi,
@@ -49,7 +49,6 @@ pub(crate) fn run_listener(
     status: SharedStatus,
 ) {
     let log_path = &options.log_path;
-    let forward_url_actions = options.forward_url;
     let compression = options.compression;
     while !status.stopping() {
         let Some(mut stream) = handshake::accept(&listener) else {
@@ -94,7 +93,7 @@ pub(crate) fn run_listener(
         let mut session = Session {
             frame_sender: &frame_sender,
             live: &live,
-            forward_url_actions,
+            options,
             peer,
             file,
             ui: ApplicationUi::new(options.deck.clone()),
@@ -214,7 +213,7 @@ impl Session<'_> {
 
         if let Some(activation) = input_result.activation {
             dispatch_action(
-                self.forward_url_actions,
+                self.options,
                 peer,
                 &mut self.file,
                 trace,
@@ -402,7 +401,7 @@ impl Session<'_> {
 }
 
 fn dispatch_action(
-    forward_url_actions: bool,
+    options: &Options,
     peer: SocketAddr,
     file: &mut std::fs::File,
     trace: Option<paper_protocol::V2PointerTrace>,
@@ -417,7 +416,12 @@ fn dispatch_action(
             activation.button_id, activation.action_id
         ),
     );
-    let dispatch = if forward_url_actions {
+    use crate::options::DeckProvider;
+    let dispatch = if !options.forward_url && options.provider != DeckProvider::Fake {
+        "disabled"
+    } else if options.provider != DeckProvider::Url {
+        options.deck.tap(activation.button_id)
+    } else {
         let invoke_started = latency::stamp();
         latency::record_at(
             invoke_started,
@@ -440,7 +444,7 @@ fn dispatch_action(
                             .saturating_sub(invoke_started.mono_us)
                     ),
                 );
-                "forwarded"
+                "URL handed to open"
             }
             Err(error) => {
                 let invoke_finished = latency::stamp();
@@ -460,8 +464,6 @@ fn dispatch_action(
                 "failed"
             }
         }
-    } else {
-        "disabled"
     };
     let host_record = format!(
         "host action {correlation} button={} semantic={} dispatch={dispatch}",

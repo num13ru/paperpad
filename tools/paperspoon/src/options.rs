@@ -18,6 +18,7 @@ pub(crate) const FORWARD_TO_HAMMERSPOON: bool = true;
 /// Parsed command line.
 #[derive(Debug)]
 pub(crate) struct Options {
+    pub(crate) provider: DeckProvider,
     pub(crate) deck: std::sync::Arc<paperspoon::deck::Deck>,
     pub(crate) port: u16,
     pub(crate) log_path: String,
@@ -28,6 +29,13 @@ pub(crate) struct Options {
     pub(crate) progress_interval: Duration,
     pub(crate) compression: HostCompression,
     pub(crate) video: VideoSettings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeckProvider {
+    Url,
+    Fake,
+    Hammerspoon,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -68,9 +76,12 @@ pub(crate) fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut compression = HostCompression::default();
     let mut video = VideoSettings::default();
     let mut deck = None;
+    let mut provider = None;
     let positional = args.iter().skip(1);
     for arg in positional {
         match arg.as_str() {
+            "--deck-provider=fake" => provider = Some(DeckProvider::Fake),
+            "--deck-provider=hammerspoon" => provider = Some(DeckProvider::Hammerspoon),
             value if value.starts_with("--deck=") => deck = Some(std::path::Path::new(&value[7..])),
             "--no-forward-url" => {
                 forward_url = false;
@@ -89,8 +100,17 @@ pub(crate) fn parse_options(args: &[String]) -> Result<Options, String> {
             }
         }
     }
+    let deck = paperspoon::deck::Deck::load(deck)?;
+    let provider = provider.unwrap_or_else(|| {
+        if deck.bundles().is_empty() {
+            DeckProvider::Url
+        } else {
+            DeckProvider::Hammerspoon
+        }
+    });
     Ok(Options {
-        deck: paperspoon::deck::Deck::load(deck)?.into(),
+        provider,
+        deck: deck.into(),
         port,
         log_path,
         latency_log_path,

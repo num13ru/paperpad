@@ -78,6 +78,13 @@ impl ApplicationRenderer {
                 Mono1Pixel::Black
             };
             self.draw_text(canvas, layout, button.label, label_color)?;
+            if let Some(status) = button.app {
+                let text = format!("{status:?}");
+                let mut run = button.label;
+                run.area.height /= 2;
+                run.text = &text;
+                self.draw_text(canvas, layout, run, label_color)?;
+            }
         }
         if let Some(status) = layout.status {
             self.draw_text(canvas, layout, status, Mono1Pixel::Black)?;

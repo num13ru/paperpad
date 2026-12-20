@@ -1,6 +1,69 @@
 use super::*;
 
 #[test]
+fn cosmetic_refresh_preserves_contact_and_respects_mode_and_connection() {
+    use paperspoon::deck::{Deck, Snapshot, Status};
+    let deck = Arc::new(Deck::parse(include_str!("../../examples/deck.toml")).unwrap());
+    let mut ui = ApplicationUi::new(deck.clone());
+    let mut input = ApplicationInput::default();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let current = CurrentConnection::default();
+    let viewport = (640, 800);
+    let formats = V2PixelFormats::MONO1;
+    let (_, mut peer) = install_hello_connection(&listener, &current, formats, viewport);
+    let sender = FrameSender::new(current.clone());
+    input.set_viewport(&mut ui, Some(viewport));
+    let pointer = |phase| paper_protocol::V2Pointer::new(phase, 60, 90);
+    input.handle_pointer(&mut ui, pointer(V2PointerPhase::Down));
+    let ApplicationSend::Sent(first) = sender.send_application(&ui, viewport).unwrap() else {
+        panic!()
+    };
+    read_sent_frame(&mut peer, first);
+    let mut state = Snapshot::default();
+    for status in [
+        Status::Background,
+        Status::Focused,
+        Status::Hidden,
+        Status::Stopped,
+    ] {
+        state.observe("com.apple.Safari", status);
+        assert!(deck.publish(1, &state));
+        let ApplicationSend::Sent(next) = sender.refresh_deck().unwrap() else {
+            panic!()
+        };
+        read_sent_frame(&mut peer, next);
+        assert!(!deck.publish(1, &state));
+        assert!(matches!(
+            sender.refresh_deck(),
+            Ok(ApplicationSend::Unchanged)
+        ));
+    }
+    let up = pointer(V2PointerPhase::Up);
+    assert_eq!(
+        input
+            .handle_pointer(&mut ui, up)
+            .activation
+            .unwrap()
+            .action_id,
+        "net.kovidgoyal.kitty"
+    );
+    assert!(input.handle_pointer(&mut ui, up).activation.is_none());
+    sender.set_live_active(true);
+    state.observe("com.apple.Safari", Status::Focused);
+    deck.publish(1, &state);
+    assert!(matches!(
+        sender.refresh_deck(),
+        Ok(ApplicationSend::Unchanged)
+    ));
+    sender.set_live_active(false);
+    let (_, _next) = install_hello_connection(&listener, &current, formats, viewport);
+    assert!(matches!(
+        sender.refresh_deck(),
+        Ok(ApplicationSend::NoConnection)
+    ));
+}
+
+#[test]
 fn matching_hello_resends_retained_diagnostic_with_fresh_id() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
     let current = CurrentConnection::default();
