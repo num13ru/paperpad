@@ -55,9 +55,8 @@ pauses follow. **Esc** clears the selection and **F** resumes follow.
 On macOS this uses the system clipboard. On other hosts, the terminal
 must allow OSC 52 clipboard writes.
 
-Apple Music is the default **Now Playing** provider and requires macOS.
-Select **Now Playing → Start** to begin live updates. Launch with
-`--now-playing-fake` to use the simulated provider and enable its test controls.
+Now Playing appears on deck pages with a `now_playing` widget. Apple Music
+requires macOS. Use `--now-playing-fake` for simulated playback.
 
 ### Preview an application deck
 
@@ -78,8 +77,11 @@ Connect [PaperView](docs/paperview-development-workflow.md) with
 client and network are trusted. To return to the numbered grid, omit the deck
 flags and move any default deck file aside before restarting.
 
-Tap Music for the embedded player or Dev for the simulated build.
-Ctrl+B returns Home and Ctrl+Y follows the focused app.
+Tap Music for the player or Dev for a simulated build. Ctrl+B returns
+Home and Ctrl+Y follows the focused app. For a player-first deck, substitute
+[`deck-now-playing.toml`](tools/paperspoon/examples/deck-now-playing.toml).
+Tap **Music** for more controls or **Small** for cover only. A cover tap
+opens Music on the Mac when real commands are enabled.
 
 ### Play Bad Apple
 

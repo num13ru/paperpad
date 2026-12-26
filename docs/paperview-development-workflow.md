@@ -7,8 +7,7 @@ mode can send viewport-relative PPFB pointer input for application testing.
 
 ## Conditions
 
-- Run PaperSpoon on macOS when using **Now Playing → Snapshot**. The media
-  adapter needs an active system Now Playing source.
+- Use the fake provider on any supported host. Real Music requires macOS.
 - Run both commands from the repository root after
   `cargo check -p paperview -p paperspoon` succeeds.
 - Keep the PaperSpoon viewport set to **Auto** to use PaperView's negotiated
@@ -50,7 +49,7 @@ nix develop -c cargo run -p paperview -- \
    representative source frames. Check Follow resumes automatic selection.
 4. Save malformed TOML and confirm the last working page remains usable.
    Correct the file and verify the replacement. Ctrl+R retries a read.
-   Check video and full-screen playback return to the current page.
+   Check video returns to the current page.
 
 See the [verification record](deck-verification.md) for measured frame
 counts. PaperView does not establish physical E-Ink refresh timing.
@@ -97,8 +96,8 @@ PaperSpoon terminal, **F1** cycles through unique bundle IDs in sorted order
 **F4** stops, **F5** hides, **F6** toggles command refusal, **F7** disconnects
 or reconnects, and **F8** marks the app missing. On a Mac keyboard you may
 need **Fn**. Confirm that focusing Safari leaves a dot on kitty. Tap Safari
-again to hide it. Change focus during video or Now Playing and return to the
-deck to see the latest state.
+again to hide it. Change focus during video and return to the deck to see
+the latest state.
 
 For [live integration](paperspoon-deck.md), switch to
 `--deck-provider=hammerspoon` with forwarding disabled first. Check icons,
@@ -154,17 +153,14 @@ Select these actions one at a time in the PaperSpoon console:
 - **Application → Show UI**
 - **Gray8 → Gradient**
 - **Gray8 → Bars**
-- **Now Playing → Snapshot**
 
 The existing PaperView window should update after each valid frame.
 **Show UI** exercises PaperSpoon's application renderer
-and may produce Mono1. The gradient, bars, and successful Now Playing frame use
-Gray8. Frame IDs in the title should advance.
+and produces Mono1. Gradient and Bars use Gray8. Frame IDs in the title
+should advance.
 
 PaperSpoon rejects a diagnostic whose explicit dimensions differ from the
-negotiated viewport. A missing media player, media-adapter timeout, or other
-Now Playing acquisition failure reports an error in Terminal 1 and leaves the
-previous valid PaperView image unchanged.
+negotiated viewport and leaves the previous image unchanged.
 
 ## Inspect source pixels
 
@@ -178,7 +174,7 @@ layout or source pixels:
 - `Home`: recenter the bounded source-pixel pan.
 - `S`: save the current validated source frame as an 8-bit grayscale PNG.
 
-At 1x, 2x, and 4x, inspect the binary Now Playing text and grayscale artwork.
+At 1x, 2x and 4x, inspect binary Now Playing text and dithered artwork.
 When the scaled source exceeds the window,
 use the arrow keys to reach its edges. The title's pan coordinates make the
 crop explicit.
@@ -253,68 +249,48 @@ also received both conversion modes at about 8 FPS and submitted A2 updates
 inside the video region during steady playback. See the
 [Kindle playback results](archive/mxcfb-device-evidence.md#bad-apple-a2-playback-2026-12-01).
 
-## Live Now Playing
+## Adaptive Now Playing
 
-Add `--now-playing-fake` to the PaperSpoon command in Terminal 1 and
-`--interactive` to the PaperView command in Terminal 2. Select
-**Now Playing → Start** in PaperSpoon. The live view needs a client that
-advertises Gray8. The standard `1272x1624` viewport fits artwork, track
-details, the three playback buttons, and a row for **Shuffle** and
-**Repeat**. The seek bar spans the content width, with elapsed and
-remaining time below it. Smaller viewports may omit the mode controls
-or show only track details.
+Run these commands in separate terminals at the checkout root.
 
-On the Paperwhite 6 viewport, the widget sits 24 pixels above the
-device-local Exit strip, with 96 pixels between the artwork and title.
+```sh
+mkdir -p .tmp/m65-frames
+nix develop -c cargo run -p paperspoon -- 5581 .tmp/m65.log \
+  --deck=tools/paperspoon/examples/deck-now-playing.toml \
+  --deck-provider=fake --now-playing-fake --no-forward-url
+```
 
-| PaperSpoon action | Effect |
-| --- | --- |
-| **Now Playing → Status** | Report playback and Gray8 connection state |
-| **Now Playing → Refresh** | Request a fresh playback sample and artwork |
-| **Now Playing → Stop** | Stop live updates and restore the grid for a Mono1-capable client |
-| **Test provider → Play**, **Pause**, or **Next** | Simulate a change in the player |
-| **Test provider → Seek…**, then enter `45` | Simulate an external seek to 45 seconds |
-| **Test provider → Fail** or **Recover** | Exercise stale playback and recovery |
-| **Test provider → Slow** or **Normal** | Toggle an 800 ms command delay |
+```sh
+nix develop -c cargo run -p paperview -- \
+  --host 127.0.0.1 --port 5581 --viewport 1272x1624 \
+  --interactive --save-dir .tmp/m65-frames
+```
 
-The fixture includes three tracks, long metadata, a delayed artwork response,
-and a stream with unknown duration. Tap the seek bar to see one seek on
-release. A missing duration disables the seek bar. Try pressing a button and
-releasing over the artwork, then repeat with a disconnect between the two
-events. Use **Show UI** or a diagnostic action to leave live mode. If the
-diagnostic fails, the previous displayed pixels stay in place. Select
-**Now Playing → Start** to resume live updates.
-
-Tap **Shuffle** to toggle on or off. **Repeat** cycles through **Off**,
-**All**, and **One**. The buttons display the state reported by the player,
-including changes made directly in Apple Music. A setting that Music
-cannot report disables its button. The fake provider changes the button
-states while keeping its track sequence deterministic.
+1. On Wide, hold Pause. Only the button should invert. Release, resume,
+   then seek near each endpoint. The stroke thickens while held.
+2. Tap Music. Try Previous, Next, Shuffle and Repeat. Use **Test provider**
+   to simulate Play, Pause, Next or Seek (seconds). The third track has no
+   duration or artwork. Fail and Recover simulate a sampling failure.
+   Slow and Normal change provider latency. Navigate during a delay.
+3. Tap the cover once on each page. Look for three successful
+   `command=OpenMusic` records in the host log. Small has no time updates.
+   Tap Back to return to Wide. Use **S** to compare source frames.
+4. **Music provider → Status** reports inactive until a player is visible.
+   **Refresh** requests another sample and artwork from an initialized
+   session. Neither control changes the display. Use **Application → Show UI**
+   after diagnostics. The deck is the only music presentation. The
+   system-wide MediaRemote snapshot and standalone live screen were removed.
 
 ### Apple Music
 
-Restart PaperSpoon with the Terminal 1 command to select the default Apple
-Music provider on macOS. Keep `--no-forward-url` to disable Hammerspoon
-forwarding for grid actions. Select **Now Playing → Start** for live Music
-sampling and playback controls.
-Tap the cover to bring Music to the front and reveal the current track
-where Music supports it. This also works with the cover placeholder.
-Open Music and allow Automation access for the terminal or application
-that launches PaperSpoon. Start playback in Music before testing the
-controls. PaperSpoon polls and controls Music through AppleScript, so
-switching system audio to another app leaves the widget on Music.
-**Now Playing → Snapshot** uses the system-wide MediaRemote feed.
-
-The pinned MediaRemote Perl adapter exposes a system session stream with
-metadata, source identity, position, rate, and artwork. Its playback commands
-target the active system session. The live provider uses Music for both
-acquisition and commands so that controls act on the source shown in the
-widget. Music reports state and position through AppleScript at a nominal
-1× playback rate. Track identity uses Music's persistent ID when available
-and its track ID otherwise. Artwork is limited to JPEG or PNG and cached by
-track identity. Use **Now Playing → Refresh** if artwork changes for the same
-track. Stopped playback, missing track identity, and stale samples disable
-the controls.
+On a trusted network with a trusted client, use a real deck provider,
+omit `--now-playing-fake` and remove `--no-forward-url` to allow media
+commands. Allow Automation access for the host running PaperSpoon. The
+widget observes Apple Music through AppleScript. Switching audio to another
+app does not retarget it. Tap artwork or its placeholder to launch or focus
+Music. A matching track is revealed when supported. Playback is unchanged.
+Use **Music provider → Refresh** after replacing artwork on the same track.
+A Mono1-only client supports the complete widget.
 
 ## Stop and clean up
 

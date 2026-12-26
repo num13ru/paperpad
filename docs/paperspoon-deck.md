@@ -106,16 +106,37 @@ shutdown terminate its process group. Detached descendants can escape that
 group, so use cooperative programs. Fake mode ignores catalog files and
 simulates paper.build. Ctrl+O cycles success, failure and timeout.
 
-## Embedded playback
+## Adaptive Now Playing
 
 [Workspace](../tools/paperspoon/examples/deck-workspace.toml) demonstrates
 positive `col_span` and `row_span`, each defaulting to one. The anchor owns
 all covered cells and internal gaps. Overlap and wrapping are invalid.
-The `now_playing` widget shares the full-screen playback source and artwork.
-It updates playing progress at most once per second while visible. Metadata
-and input can redraw immediately. Tap Play or Pause, or press and release
-within the bar to seek. Hidden controls are inert. Use `--now-playing-fake`
-with a fake deck. Otherwise the fake deck leaves the widget unavailable.
+
+[Now Playing](../tools/paperspoon/examples/deck-now-playing.toml) starts on
+Wide. Music is a regular page with room for a row of navigation keys.
+Available pixels determine the layout. As space increases, the cover gains
+metadata, Play/Pause, a timeline, transport buttons, then Shuffle and Repeat.
+Repeat cycles through Off, All and One. Labels reflect observed state.
+
+Press and release inside one control. Seek uses the release position.
+Changing pages or tracks cancels a held transport command. Unknown duration
+disables seeking. Stopped, stale or unidentified playback disables transport.
+A cover tap activates Apple Music even without playback or artwork. Only the
+cover-only layout accepts the entire tile. A track change during the tap
+skips revealing the old track. The independent `media.*` keys still use the
+configured deck provider.
+
+All visible instances share one playback session. Only visible playing
+timelines schedule progress frames, every 1000 ms by default. Set
+`--now-playing-progress-ms` to 100, 250, 500, 1000 or 2000 to change that
+interval. Input and observed changes can redraw earlier. Identical frames
+are suppressed. Artwork is dithered for Mono1 at the requested sizes.
+
+Use `--now-playing-fake` for local simulation. A fake deck without this
+flag leaves the widget unavailable. `--no-forward-url` blocks real media
+commands, including opening Music. Sampling never requests activation.
+See the [PaperView walkthrough](paperview-development-workflow.md#adaptive-now-playing)
+for Music permissions and provider diagnostics.
 
 ## Rollback
 
@@ -196,7 +217,6 @@ flowchart LR
     Media --> View
     Provider --> View
     View --> Sender[Frame sender]
-    Media --> Sender
     Video --> Sender
   end
 ```
@@ -207,5 +227,5 @@ confirm when a physical E-Ink refresh has finished.
 
 Only the session tracks physical contact. The frame sender retains a copy of
 the presentation for cosmetic redraws on the same connection and viewport.
-Provider changes coalesce before rendering. Video and Now Playing retain
-ownership of the display until the application screen returns.
+Provider changes coalesce before rendering. Video, diagnostics and JPEGs
+own the display until the application returns. Music updates only the deck.
