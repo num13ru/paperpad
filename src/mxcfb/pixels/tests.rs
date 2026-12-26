@@ -155,11 +155,11 @@ fn probed_paperwhite_geometry_keeps_exit_and_second_page_untouched() {
     let mut spec = spec(screen, 0);
     spec.virtual_height = 3392;
     spec.memory_len = 4_314_624;
-    let pixels = mono(1272, 1624, &[(0, 0), (1271, 1623)]);
+    let pixels = mono(1272, 1552, &[(0, 0), (1271, 1551)]);
     let frame = RemoteFrame::new(
         6,
         1272,
-        1624,
+        1552,
         paper_protocol::PixelFormat::Mono1,
         159,
         &pixels,
@@ -170,7 +170,8 @@ fn probed_paperwhite_geometry_keeps_exit_and_second_page_untouched() {
 
     blit_remote(frame, screen, spec, &mut memory).unwrap();
 
-    assert_eq!(memory[0], 0x00);
+    assert!(memory[..72 * spec.line_length].iter().all(|&b| b == 0x5a));
+    assert_eq!(memory[72 * spec.line_length], 0x00);
     assert_eq!(memory[1623 * spec.line_length + 1271], 0x00);
     assert!(
         memory[1624 * spec.line_length..]
@@ -238,11 +239,11 @@ fn prepared_paperwhite_rows_stop_at_exit_strip() {
     spec.virtual_height = 3392;
     spec.memory_len = 4_314_624;
     let mapped_len = 1272 * 1696;
-    let pixels = mono(1272, 1624, &[(1271, 1623)]);
+    let pixels = mono(1272, 1552, &[(1271, 1551)]);
     let frame = RemoteFrame::new(
         9,
         1272,
-        1624,
+        1552,
         paper_protocol::PixelFormat::Mono1,
         159,
         &pixels,
@@ -252,7 +253,8 @@ fn prepared_paperwhite_rows_stop_at_exit_strip() {
     let prepared = prepare_remote(frame, screen, spec, mapped_len).unwrap();
 
     assert_eq!(prepared.region(), screen.remote_viewport);
-    assert_eq!(prepared.rows().count(), 1624);
+    assert_eq!(prepared.rows().count(), 1552);
+    assert_eq!(prepared.rows().next().unwrap().0, 1272 * 72);
     let (last_offset, last_row) = prepared.rows().last().unwrap();
     assert_eq!(last_offset + last_row.len(), 1272 * 1624);
     assert!(last_offset + last_row.len() < mapped_len);

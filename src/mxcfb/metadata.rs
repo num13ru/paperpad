@@ -109,7 +109,7 @@ mod tests {
         let (fixed, variable) = pw6_info();
         let info = FramebufferInfo::from_kernel(&fixed, &variable).unwrap();
         assert_eq!(info.mapping_len, 2_157_312);
-        assert_eq!(info.screen.remote_viewport.height, 1624);
+        assert_eq!(info.screen.remote_viewport.height, 1552);
         assert_eq!(info.screen.system_ui_region.height, 72);
         assert_eq!(info.spec.line_length, 1272);
         assert_eq!(info.spec.memory_len, 4_314_624);

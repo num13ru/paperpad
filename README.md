@@ -142,7 +142,7 @@ firmware takes over the display.
 With PaperSpoon running, start:
 
 ```sh
-cargo run -p paperview -- --host 127.0.0.1 --port 5581 --viewport 1272x1624
+cargo run -p paperview -- --host 127.0.0.1 --port 5581 --viewport 1272x1552
 ```
 
 PaperView starts read-only. Add `--interactive` to send pointer input, or

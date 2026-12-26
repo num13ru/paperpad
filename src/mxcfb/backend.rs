@@ -16,7 +16,7 @@ use super::present::{
 };
 use super::update_abi::UpdateDataMtk;
 use super::update_marker::UpdateMarkerSequence;
-use super::update_request::{MxcfbWaveform, next_full_screen_gc16_request, next_remote_request};
+use super::update_request::{MxcfbWaveform, next_remote_request, next_restore_request};
 use super::waveform_policy::{PreviousPixels, plan_updates};
 
 type SubmitUpdate = fn(&File, &mut UpdateDataMtk, u32, u32) -> Result<()>;
@@ -110,18 +110,16 @@ impl MxcfbDisplayBackend {
             .initial_screen
             .as_deref()
             .context("MXCFB PaperPad initial framebuffer snapshot is missing")?;
-        self.opened
+        let screen = self.opened.info.screen;
+        let restored = self
+            .opened
             .mapping
-            .restore_visible(snapshot)
+            .restore_visible(snapshot, screen.remote_viewport.y)
             .context("restore pre-PaperPad framebuffer bytes")?;
 
         let spec = self.opened.info.spec;
-        let mut request = next_full_screen_gc16_request(
-            spec.visible_width,
-            spec.visible_height,
-            &mut self.markers,
-        )
-        .context("prepare full-screen MXCFB PaperPad restoration refresh")?;
+        let mut request = next_restore_request(screen, &mut self.markers)
+            .context("prepare MXCFB PaperPad restoration refresh")?;
         let marker = request.update_marker;
         (self.submit_update)(
             &self.opened.file,
@@ -129,14 +127,14 @@ impl MxcfbDisplayBackend {
             spec.visible_width,
             spec.visible_height,
         )
-        .context("submit full-screen MXCFB PaperPad restoration refresh")?;
+        .context("submit MXCFB PaperPad restoration refresh")?;
         let wait_started = Instant::now();
         (self.wait_update)(&self.opened.file, marker)
-            .context("wait for full-screen MXCFB PaperPad restoration refresh")?;
+            .context("wait for MXCFB PaperPad restoration refresh")?;
         eprintln!(
             "mxcfb cleanup restored_snapshot_bytes={} marker={} wait_us={} \
              ioctl_completion_proven=false visual_completion_verified=false",
-            snapshot.len(),
+            restored,
             marker,
             wait_started.elapsed().as_micros()
         );
