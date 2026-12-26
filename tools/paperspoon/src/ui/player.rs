@@ -61,6 +61,7 @@ impl<'a> PlayerLayout<'a> {
         use Control::*;
         use TextRole::{NowPlayingMetadata as Meta, NowPlayingTitle as Title};
         let gap = 16;
+        let cover_gap = 2 * gap;
         let line = Meta.style().line_height;
         let title = Title.style().line_height;
         let touch = 2 * line + gap;
@@ -78,8 +79,9 @@ impl<'a> PlayerLayout<'a> {
         };
         let w = bounds.width.saturating_sub(2 * gap);
         let h = bounds.height.saturating_sub(2 * gap);
-        let horizontal = w >= min_cover + gap + min_label && h >= min_cover && w >= h;
-        let stacked = !horizontal && w >= min_label && h >= min_cover + gap + title + line && h > w;
+        let horizontal = w >= min_cover + cover_gap + min_label && h >= min_cover && w >= h;
+        let stacked =
+            !horizontal && w >= min_label && h >= min_cover + cover_gap + title + line && h > w;
         if !horizontal && !stacked {
             let short = bounds.width.min(bounds.height);
             let side = short - 2 * gap.min(short / 8);
@@ -98,7 +100,7 @@ impl<'a> PlayerLayout<'a> {
         let timeline = touch + line;
         let transport_width = 3 * (4 * line) + 2 * gap;
         let header = if stacked {
-            min_cover + title + 2 * line + gap
+            min_cover + title + 2 * line + cover_gap
         } else {
             min_cover
         };
@@ -173,14 +175,14 @@ impl<'a> PlayerLayout<'a> {
             full || (horizontal && end - y >= title + 2 * line + row + gap && w >= 3 * min_label);
         let metadata = title + line + if album { line } else { 0 };
         let side = if stacked {
-            w.min(end - y - metadata - gap)
+            w.min(end - y - metadata - cover_gap)
         } else {
-            (end - y).min(w - min_label - gap)
+            (end - y).min(w - min_label - cover_gap)
         };
         layout.cover = Rect {
             x: if stacked { x + (w - side) / 2 } else { x },
             y: if stacked {
-                y + (end - y - side - gap - metadata) / 2
+                y + (end - y - side - cover_gap - metadata) / 2
             } else {
                 y + (end - y - side) / 2
             },
@@ -188,7 +190,7 @@ impl<'a> PlayerLayout<'a> {
             height: side,
         };
         layout.cover_hit = layout.cover;
-        let left = if stacked { x } else { x + side + gap };
+        let left = if stacked { x } else { x + side + cover_gap };
         let width = w - (left - x);
         if compact {
             layout.buttons.push((
@@ -204,7 +206,7 @@ impl<'a> PlayerLayout<'a> {
             end -= row;
         }
         let mut top = if stacked {
-            layout.cover.y + side + gap
+            layout.cover.y + side + cover_gap
         } else {
             y + (end - y - metadata) / 2
         };

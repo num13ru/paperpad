@@ -157,6 +157,7 @@ impl ApplicationRenderer {
                         area,
                         role,
                         text: &line,
+                        alignment: HorizontalAlignment::Left,
                         ..run
                     },
                     Black,
@@ -181,9 +182,9 @@ impl ApplicationRenderer {
         }
         if let (Some(bar), Some(times)) = (player.seek, player.times) {
             let height = if matches!(player.pressed, Some(Control::Seek(_))) {
-                20
+                40
             } else {
-                12
+                24
             };
             let y = bar.y + (bar.height - height) / 2;
             canvas.outline_rect(bar.x, y, bar.width, height, Black);

@@ -123,7 +123,22 @@ fn matrix_and_cover_activation() {
                 (p.lines.len(), p.buttons.len(), p.seek.is_some()),
                 (lines, buttons, timed)
             );
+            if let Some((title, _, _)) = p.lines.first() {
+                if width >= height {
+                    assert_eq!(title.x, p.cover.x + p.cover.width + 32);
+                } else {
+                    assert_eq!(title.y, p.cover.y + p.cover.height + 32);
+                }
+            }
             let original = render(&mut renderer, &ui);
+            for &(area, _, text) in &p.lines {
+                assert!(
+                    (area.x..area.x + 8).any(|x| (area.y..area.y + area.height).any(|y| {
+                        original.pixel(x, y) == Some(paper_protocol::Mono1Pixel::Black)
+                    })),
+                    "expected {text:?} near the left edge of {area:?}"
+                );
+            }
             export(&format!("{n}-{w}x{h}-{artwork}"), &original);
             if artwork {
                 export_area(&format!("widget-{n}-{w}x{h}"), &original, bounds);
