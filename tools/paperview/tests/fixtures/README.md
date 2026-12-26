@@ -4,10 +4,7 @@ The `*.ppfb.hex` files are complete, reviewable PPFB v2 Frame messages. Tests
 strip comments and ASCII whitespace before decoding them. They pin protocol
 headers, frame metadata, Mono1 polarity and row padding, and Gray8 luminance.
 
-`now-playing-viewport.txt` is the shared expected Paperwhite 6 development
-viewport used by PaperView configuration tests and PaperSpoon's deterministic
-Now Playing renderer test. It contains geometry only. Personal media metadata,
-artwork, screenshots, and live Now Playing pixels do not belong here.
+Keep personal media metadata, artwork and screenshots out of these fixtures.
 
 The fixture frames are synthetic:
 
