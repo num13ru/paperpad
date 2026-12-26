@@ -11,7 +11,7 @@ mod editor;
 pub use controls::{Button, ButtonKind, Group};
 pub use editor::{EditorKind, EditorState};
 
-use crate::operator::{DiagnosticFrame, LiveCommand, OperatorCommand, VideoCommand};
+use crate::operator::{DiagnosticFrame, OperatorCommand, ProviderCommand, VideoCommand};
 use crate::operator_log::{LogBuffer, LogPosition, LogWindow};
 use crate::tui::log_selection::{LogPoint, LogSelection};
 
@@ -206,12 +206,11 @@ impl TuiApp {
                 self.frame_dimensions().is_some() && supports(PixelFormat::Gray8)
             }
             ButtonKind::JpegEditor => supports(PixelFormat::Gray8),
-            ButtonKind::NowPlaying => cfg!(target_os = "macos") && supports(PixelFormat::Gray8),
-            ButtonKind::Live(LiveCommand::Fake(_)) | ButtonKind::SeekEditor => {
+            ButtonKind::Provider(ProviderCommand::Fake(_)) | ButtonKind::SeekEditor => {
                 self.context.fake_provider_enabled
             }
             ButtonKind::Video(VideoCommand::Play(_)) => supports(PixelFormat::Mono1),
-            ButtonKind::Live(_) | ButtonKind::Video(_) => true,
+            ButtonKind::Provider(_) | ButtonKind::Video(_) => true,
         }
     }
 
@@ -403,16 +402,17 @@ impl TuiApp {
                     "Enter JPEG path — Enter to send, Esc to cancel".to_string(),
                 ))
             }
-            ButtonKind::NowPlaying => Some(Effect::Command(OperatorCommand::NowPlaying)),
             ButtonKind::Video(command) => Some(Effect::Command(OperatorCommand::Video(command))),
-            ButtonKind::Live(command) => {
-                if matches!(command, LiveCommand::Fake(_)) && !self.context.fake_provider_enabled {
+            ButtonKind::Provider(command) => {
+                if matches!(command, ProviderCommand::Fake(_))
+                    && !self.context.fake_provider_enabled
+                {
                     return Some(Effect::Error(
                         "Fake provider actions are only available with --now-playing-fake"
                             .to_string(),
                     ));
                 }
-                Some(Effect::Command(OperatorCommand::LiveNowPlaying(command)))
+                Some(Effect::Command(OperatorCommand::Provider(command)))
             }
             ButtonKind::SeekEditor => {
                 if !self.context.fake_provider_enabled {

@@ -173,8 +173,7 @@ impl DiagnosticFrame {
 pub enum OperatorCommand {
     Frame(DiagnosticFrame),
     Jpeg(PathBuf),
-    NowPlaying,
-    LiveNowPlaying(LiveCommand),
+    Provider(ProviderCommand),
     Video(VideoCommand),
     ApplicationFrame { width: u16, height: u16 },
 }
@@ -183,7 +182,7 @@ impl OperatorCommand {
     pub fn requires_target(&self) -> bool {
         !matches!(
             self,
-            Self::LiveNowPlaying(_)
+            Self::Provider(_)
                 | Self::Video(
                     VideoCommand::PauseResume | VideoCommand::Stop | VideoCommand::Status
                 )
@@ -198,9 +197,7 @@ impl OperatorCommand {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum LiveCommand {
-    Start,
-    Stop,
+pub enum ProviderCommand {
     Status,
     Refresh,
     Fake(FakeChange),

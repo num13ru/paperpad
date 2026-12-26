@@ -1,220 +1,145 @@
 use super::media::CommandObservation;
 use super::*;
-use crate::session::server::CurrentConnection;
-use paper_protocol::V2PixelFormats;
+use paperspoon::deck::{Control, MediaTap};
 use paperspoon::now_playing_provider::RepeatMode;
-use std::net::{TcpListener, TcpStream};
 
 #[test]
-fn embedded_clock_and_controls() {
-    let (mut state, mut fake, now) = connected();
-    state.set_target(None);
-    let mut display = embedded::Projection::default();
-    let initial = display.sample(&state, now).unwrap();
+fn shared_deadline_reuses_art_and_stops_without_a_visible_clock() {
+    let (mut state, mut fake, now) = sample();
+    let request = state.artwork_request().unwrap();
+    let art = DynamicImage::ImageLuma8(image::GrayImage::new(480, 240));
+    assert!(state.apply_artwork(&request, Some(Arc::new(art))));
+    let mut projection = Projection::default();
+    let step = Duration::from_millis(250);
+    let first = projection.sample(&state, now, true, step).unwrap();
+    assert_eq!(first.art[0].dimensions(), (336, 168));
+    assert_eq!(first.art[1].dimensions(), (550, 275));
     assert!(
-        display
-            .sample(&state, now + Duration::from_millis(999))
+        projection
+            .sample(&state, now + step - Duration::from_millis(1), true, step)
             .is_none()
     );
+    let second = projection.sample(&state, now + step, true, step).unwrap();
+    assert_ne!(first.progress, second.progress);
+    for (a, b) in first.art.iter().zip(&second.art) {
+        assert!(Arc::ptr_eq(a, b));
+    }
+    projection.sample(&state, now + step, false, step).unwrap();
     assert!(
-        display
-            .sample(&state, now + Duration::from_secs(1))
-            .is_some()
-    );
-    let mut tap = paperspoon::deck::MediaTap {
-        track: initial.track.unwrap(),
-        seek: Some(0),
-    };
-    assert_eq!(
-        state.embedded_command(&tap),
-        Some(PlaybackCommand::Seek(0.0))
-    );
-    tap.seek = Some(u16::MAX);
-    assert_eq!(
-        state.embedded_command(&tap),
-        state
-            .playback
-            .track()
-            .unwrap()
-            .duration()
-            .map(PlaybackCommand::Seek)
-    );
-    fake.change(FakeChange::Next, now);
-    state.set_playback(fake.sample_at(now).unwrap(), now);
-    assert!(state.embedded_command(&tap).is_none());
-    fake.change(FakeChange::Pause, now);
-    state.set_playback(fake.sample_at(now).unwrap(), now);
-    assert!(display.sample(&state, now).is_some());
-    assert!(
-        display
-            .sample(&state, now + Duration::from_secs(60))
+        projection
+            .sample(&state, now + step * 2, false, step)
             .is_none()
     );
+    for change in [FakeChange::Pause, FakeChange::Fail, FakeChange::Recover] {
+        fake.change(change, now);
+        state.set_playback(
+            fake.sample_at(now)
+                .unwrap_or_else(|_| state.playback.stale(now)),
+            now,
+        );
+        let panel = projection.sample(&state, now, true, step).unwrap();
+        assert_eq!(panel.track.is_none(), change == FakeChange::Fail);
+        assert!(projection.sample(&state, now + step, true, step).is_none());
+    }
 }
 
-fn connected() -> (State, FakeMusic, Instant) {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let (server, _) = listener.accept().unwrap();
-    let current = CurrentConnection::default();
-    current
-        .install_for_hello(&server, V2PixelFormats::GRAY8, (320, 480))
-        .unwrap();
-    let mut state = State::new(Some(current.frame_target(PixelFormat::Gray8).unwrap()));
-    let provider = FakeMusic::default();
+#[test]
+fn open_music_is_independent_of_playback() {
+    let (mut state, mut fake, now) = sample();
+    let mut track = state.playback.track().unwrap().clone();
+    let paused = Playback::Paused(track.clone());
+    track.id = None;
+    for (playback, expected) in [
+        (state.playback.clone(), "first"),
+        (paused, "first"),
+        (Playback::Playing(track), ""),
+        (Playback::Stopped, ""),
+    ] {
+        state.set_playback(playback, now);
+        let tap = MediaTap {
+            control: Control::OpenMusic,
+            track: Some(("first".into(), state.track_revision)),
+        };
+        let (_, id, command) = state.resolve(tap).unwrap();
+        assert_eq!(id, expected);
+        assert_eq!(command, PlaybackCommand::OpenMusic);
+        let before = fake.sample_at(now).unwrap();
+        fake.command(&id, command, &AtomicBool::new(false)).unwrap();
+        let after = fake.sample_at(now).unwrap();
+        assert_eq!(before.label(), after.label());
+        assert_eq!(before.position(now), after.position(now));
+    }
+}
+fn sample() -> (State, FakeMusic, Instant) {
     let now = Instant::now();
+    let provider = FakeMusic::default();
+    let mut state = State::new();
     state.set_playback(provider.sample_at(now).unwrap(), now);
-    state.visible_track = state.track_id().map(str::to_string);
     (state, provider, now)
 }
-
 #[test]
-fn paired_release_dispatches_once_and_outside_or_duplicate_contact_cancels() {
-    let (mut state, _, _) = connected();
-    let down = V2Pointer::new(V2PointerPhase::Down, 159, 398);
-    let up = V2Pointer::new(V2PointerPhase::Up, 159, 398);
-    assert!(state.pointer(up).is_none());
-    assert!(state.pointer(down).is_none());
-    assert!(matches!(
-        state.pointer(up),
-        Some(MediaWork::Command {
-            command: PlaybackCommand::PlayPause,
-            ..
-        })
-    ));
-    assert!(state.pointer(up).is_none());
-    state.pointer(down);
-    assert!(
-        state
-            .pointer(V2Pointer::new(V2PointerPhase::Up, 159, 10))
-            .is_none()
-    );
-    state.pointer(down);
-    state.pointer(down);
-    assert!(state.pointer(up).is_none());
-}
-
-#[test]
-fn cover_tap_reveals_the_current_track_without_repainting() {
-    let (mut state, mut provider, now) = connected();
-    let down = V2Pointer::new(V2PointerPhase::Down, 160, 35);
-    let up = V2Pointer::new(V2PointerPhase::Up, 160, 35);
-    let revision = state.revision;
-    assert!(state.pointer(up).is_none());
-    assert!(state.pointer(down).is_none());
-    assert!(
-        state
-            .pointer(V2Pointer::new(V2PointerPhase::Up, 5, 35))
-            .is_none()
-    );
-    assert!(state.pointer(down).is_none());
-    assert!(matches!(
-        state.pointer(up),
-        Some(MediaWork::Command {
-            command: PlaybackCommand::RevealTrack,
-            ..
-        })
-    ));
-    assert!(state.pointer(up).is_none());
-    assert_eq!(state.revision, revision);
-
-    state.pointer(down);
-    provider.change(FakeChange::Next, now);
-    state.set_playback(provider.sample_at(now).unwrap(), now);
-    assert!(state.pointer(up).is_none());
-}
-
-#[test]
-fn track_or_connection_change_invalidates_armed_seek_and_outdated_artwork() {
-    let (mut state, mut provider, now) = connected();
-    let down = V2Pointer::new(V2PointerPhase::Down, 45, 341);
-    let up = V2Pointer::new(V2PointerPhase::Up, 309, 341);
-    let old_art = state.artwork_request().unwrap();
-    state.pointer(down);
-    assert!(matches!(
-        state.pointer(up),
-        Some(MediaWork::Command {
-            command: PlaybackCommand::Seek(180.0),
-            ..
-        })
-    ));
-    state.pointer(down);
-    provider.change(FakeChange::Next, now);
-    state.set_playback(provider.sample_at(now).unwrap(), now);
-    assert!(state.pointer(up).is_none());
-    assert!(!state.apply_artwork(&old_art, None));
-
-    state.visible_track = state.track_id().map(str::to_string);
-    let target = state.target.clone();
-    state.pointer(down);
-    state.set_target(None);
-    state.set_target(target);
-    assert!(state.pointer(up).is_none());
-    assert!(state.visible_track.is_none());
-}
-
-#[test]
-fn mode_buttons_dispatch_and_reconcile_while_paused() {
-    let (mut state, mut provider, now) = connected();
-    provider.change(FakeChange::Pause, now);
-    state.set_playback(provider.sample_at(now).unwrap(), now);
-    for (x, command, shuffle, repeat) in [
-        (80, PlaybackCommand::ToggleShuffle, true, RepeatMode::Off),
-        (240, PlaybackCommand::CycleRepeat, true, RepeatMode::All),
-        (240, PlaybackCommand::CycleRepeat, true, RepeatMode::One),
-        (240, PlaybackCommand::CycleRepeat, true, RepeatMode::Off),
-        (80, PlaybackCommand::ToggleShuffle, false, RepeatMode::Off),
-    ] {
-        let down = V2Pointer::new(V2PointerPhase::Down, x, 450);
-        let up = V2Pointer::new(V2PointerPhase::Up, x, 450);
-        assert!(state.pointer(down).is_none());
-        let Some(MediaWork::Command {
-            track_id,
-            command: resolved,
-            ..
-        }) = state.pointer(up)
-        else {
-            panic!("no mode change resolved");
-        };
-        assert_eq!(resolved, command);
-        assert!(state.pointer(up).is_none());
-        let observation = CommandObservation::new(now, command, state.playback.clone());
-        assert!(!observation.matches(&state.playback, now));
-        provider
-            .command(&track_id, resolved, &AtomicBool::new(false))
-            .unwrap();
-        let sample = provider.sample_at(now).unwrap();
-        assert!(observation.matches(&sample, now));
-        assert!(state.set_playback(sample, now));
-        let track = state.playback.controllable_track().unwrap();
-        assert_eq!(track.shuffle, Some(shuffle));
-        assert_eq!(track.repeat, Some(repeat));
-        assert_eq!(state.playback.label(), "PAUSED");
-    }
-    let Playback::Paused(mut track) = state.playback.clone() else {
-        panic!()
+fn revision_guards_seek_and_art_but_only_suppresses_reveal() {
+    let (mut state, mut fake, now) = sample();
+    let request = state.artwork_request().unwrap();
+    let mut tap = MediaTap {
+        track: Some(("first".into(), state.track_revision)),
+        control: Control::Seek(0),
     };
-    track.shuffle = None;
-    track.repeat = None;
-    assert!(state.set_playback(Playback::Paused(track), now));
-    for x in [80, 240] {
-        assert!(
-            state
-                .pointer(V2Pointer::new(V2PointerPhase::Down, x, 450))
-                .is_none()
+    for (value, position) in [(0, 0.), (65535, 180.)] {
+        tap.control = Control::Seek(value);
+        assert_eq!(
+            state.resolve(tap.clone()).unwrap().2,
+            PlaybackCommand::Seek(position)
         );
-        assert!(
-            state
-                .pointer(V2Pointer::new(V2PointerPhase::Up, x, 450))
-                .is_none()
-        );
+    }
+    for _ in 0..3 {
+        fake.change(FakeChange::Next, now);
+        state.set_playback(fake.sample_at(now).unwrap(), now);
+    }
+    assert_eq!(state.track_id(), Some("first"));
+    assert!(state.resolve(tap.clone()).is_none());
+    assert!(!state.apply_artwork(&request, None));
+    tap.control = Control::OpenMusic;
+    for playback in [
+        state.playback.clone(),
+        Playback::Stopped,
+        Playback::Unavailable,
+    ] {
+        state.set_playback(playback, now);
+        let (_, id, command) = state.resolve(tap.clone()).unwrap();
+        assert!(id.is_empty());
+        assert_eq!(command, PlaybackCommand::OpenMusic);
+    }
+}
+#[test]
+fn observed_modes_cancel_old_toggles() {
+    let (mut state, mut fake, now) = sample();
+    fake.change(FakeChange::Pause, now);
+    state.set_playback(fake.sample_at(now).unwrap(), now);
+    for control in [
+        Control::Shuffle(false),
+        Control::Repeat(RepeatMode::Off),
+        Control::Repeat(RepeatMode::All),
+        Control::Repeat(RepeatMode::One),
+        Control::PlayPause(false),
+    ] {
+        let tap = MediaTap {
+            track: Some(("first".into(), state.track_revision)),
+            control,
+        };
+        let (before, id, command) = state.resolve(tap.clone()).unwrap();
+        let observation = CommandObservation::new(now, command, before);
+        fake.command(&id, command, &AtomicBool::new(false)).unwrap();
+        state.set_playback(fake.sample_at(now).unwrap(), now);
+        assert!(observation.matches(&state.playback, now));
+        assert!(state.resolve(tap).is_none());
     }
 }
 
 #[test]
 fn polling_steady_pause_does_not_invalidate_frames_but_external_seek_does() {
     let now = Instant::now();
-    let mut state = State::new(None);
+    let mut state = State::new();
     let mut provider = FakeMusic::default();
     provider.change(FakeChange::Pause, now);
     assert!(state.set_playback(provider.sample_at(now).unwrap(), now));
@@ -224,6 +149,6 @@ fn polling_steady_pause_does_not_invalidate_frames_but_external_seek_does() {
     assert!(state.set_playback(provider.sample_at(later).unwrap(), later));
     let stale = state.playback.stale(later);
     assert!(state.set_playback(stale, later));
-    assert!(!LiveControl::Seek.enabled(&state.playback));
+    assert!(state.playback.controllable_track().is_none());
     assert!(state.set_playback(provider.sample_at(later).unwrap(), later));
 }

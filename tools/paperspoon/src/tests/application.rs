@@ -105,15 +105,7 @@ fn embedded_session_survives_display_ownership_changes() {
     let mut projection = crate::live_now_playing::Projection::default();
     live.update_widget(&mut projection, &deck);
     assert!(live.status().contains("deck"));
-    let (target, revision) = frames.player_target().unwrap();
-    live.start().unwrap();
-    assert!(frames.player_target().is_none());
-    assert!(matches!(
-        frames.refresh_deck(),
-        Ok(ApplicationSend::Unchanged)
-    ));
-    assert!(live.stop());
-    assert!(live.status().contains("deck"));
+    let (target, revision, epoch) = frames.player_target().unwrap();
     let video = paper_protocol::Mono1Frame::new(320, 480, vec![0; 320 * 480 / 8]).unwrap();
     frames.send_video_frame(&video, &target).unwrap().unwrap();
     assert!(frames.player_target().is_none());
@@ -121,6 +113,10 @@ fn embedded_session_survives_display_ownership_changes() {
         frames.feedback(&ui, size),
         Ok(ApplicationSend::Unchanged)
     ));
+    let ApplicationSend::Sent(_) = frames.send_application(&ui, size).unwrap() else {
+        panic!()
+    };
+    assert_ne!(frames.player_target().unwrap().2, epoch);
     deck.navigate(revision, Some("home"));
     let (_, mut replacement) = install_hello_connection(&listener, &current, formats, size);
     assert!(frames.presented(size).is_none());
@@ -140,6 +136,86 @@ fn embedded_session_survives_display_ownership_changes() {
         8
     );
     live.shutdown();
+}
+
+#[test]
+fn queued_cover_is_discarded_after_navigation_during_slow_playback() {
+    use paperspoon::deck::{Control, Deck, MediaTap};
+    use paperspoon::now_playing_provider::FakeChange;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("media.log");
+    let deck = Arc::new(Deck::parse(include_str!("../../examples/deck-now-playing.toml")).unwrap());
+    let ui = ApplicationUi::new(deck.clone());
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let current = CurrentConnection::default();
+    let size = (320, 480);
+    let (_, mut peer) = install_hello_connection(&listener, &current, V2PixelFormats::MONO1, size);
+    let frames = FrameSender::new(current);
+    let ApplicationSend::Sent(sent) = frames.send_application(&ui, size).unwrap() else {
+        panic!()
+    };
+    read_sent_frame(&mut peer, sent);
+    let blocked = LiveNowPlaying::new(
+        frames.clone(),
+        ProviderKind::AppleMusic,
+        Duration::from_secs(1),
+        path.display().to_string(),
+    )
+    .forwarding(false);
+    let open = MediaTap {
+        control: Control::OpenMusic,
+        track: None,
+    };
+    assert_eq!(blocked.widget(0, open.clone()), "disabled");
+    assert!(!path.exists());
+    let live = LiveNowPlaying::new(
+        frames,
+        ProviderKind::Fake,
+        Duration::from_secs(1),
+        path.display().to_string(),
+    )
+    .forwarding(false);
+    let revision = deck.revision();
+    assert_eq!(live.widget(revision, open.clone()), "queued");
+    live.fake(FakeChange::Slow).unwrap();
+    assert_eq!(
+        live.widget(
+            revision,
+            MediaTap {
+                control: Control::Next,
+                track: Some(("first".into(), 1))
+            }
+        ),
+        "queued"
+    );
+    let wait = |needle: &str| {
+        for _ in 0..250 {
+            if std::fs::read_to_string(&path)
+                .unwrap_or_default()
+                .contains(needle)
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("missing {needle}");
+    };
+    wait("command=OpenMusic");
+    assert_eq!(live.widget(revision, open), "queued");
+    assert!(deck.navigate(revision, Some("small")));
+    live.fake(FakeChange::Normal).unwrap();
+    live.fake(FakeChange::Pause).unwrap();
+    for _ in 0..250 {
+        if live.status().contains("PAUSED") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(live.status().contains("PAUSED"));
+    live.shutdown();
+    let records = std::fs::read_to_string(path).unwrap();
+    assert_eq!(records.matches("command=OpenMusic").count(), 1);
+    assert_eq!(records.matches("provider started").count(), 1);
 }
 
 #[test]
@@ -238,14 +314,6 @@ fn cosmetic_refresh_preserves_contact_and_respects_mode_and_connection() {
         "net.kovidgoyal.kitty"
     );
     assert!(input.handle_pointer(&mut ui, up).activation.is_none());
-    sender.set_live_active(true);
-    state.observe("com.apple.Safari", Status::Focused);
-    deck.publish(1, &state);
-    assert!(matches!(
-        sender.refresh_deck(),
-        Ok(ApplicationSend::Unchanged)
-    ));
-    sender.set_live_active(false);
     let target = sender.frame_target(PixelFormat::Mono1).unwrap();
     let video = paper_protocol::Mono1Frame::new(640, 800, vec![0; 640 * 800 / 8]).unwrap();
     let sent = sender.send_video_frame(&video, &target).unwrap().unwrap();

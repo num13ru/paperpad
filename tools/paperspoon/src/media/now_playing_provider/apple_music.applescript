@@ -1,6 +1,24 @@
 on run argv
-    if application id "com.apple.Music" is not running then return "unavailable"
     set operation to item 1 of argv
+    if operation is "open" then
+        tell application id "com.apple.Music"
+            activate
+            try
+                if (count of browser windows) is 0 then reopen
+                set collapsed of browser window 1 to false
+                set visible of browser window 1 to true
+            end try
+            try
+                set expected to item 2 of argv
+                if expected is not "" and player state is not stopped and my trackIdentity(current track) is expected then
+                    reveal current track
+                    return "revealed"
+                end if
+            end try
+        end tell
+        return "ok"
+    end if
+    if application id "com.apple.Music" is not running then return "unavailable"
     tell application id "com.apple.Music"
         set stateText to player state as text
         if stateText is "stopped" then return "stopped"
@@ -56,30 +74,20 @@ on run argv
             set artworkData to raw data of artwork 1 of currentTrack
             if my trackIdentity(current track) is not trackKey then return "track changed"
             set outputPath to item 3 of argv
-        else if operation is "reveal" then
-            reopen
-            activate
-            if (count of browser windows) > 0 then
-                set collapsed of browser window 1 to false
-                set visible of browser window 1 to true
-            end if
-            -- Some streamed tracks cannot be revealed in the library.
-            try
-                if my trackIdentity(current track) is trackKey then
-                    reveal current track
-                    return "revealed"
-                end if
-            end try
         else if operation is "previous" then
             previous track
         else if operation is "playpause" then
+            if stateText is not (item 3 of argv) then return "playback changed"
             playpause
         else if operation is "next" then
             next track
         else if operation is "shuffle" then
-            set shuffle enabled to (not (get shuffle enabled))
+            set expectedShuffle to ((item 3 of argv) is "on")
+            if (get shuffle enabled) is not expectedShuffle then return "shuffle changed"
+            set shuffle enabled to (not expectedShuffle)
         else if operation is "repeat" then
             set repeatSetting to song repeat
+            if (repeatSetting as text) is not (item 3 of argv) then return "repeat changed"
             if repeatSetting is off then
                 set song repeat to all
             else if repeatSetting is all then

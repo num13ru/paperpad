@@ -43,7 +43,7 @@ use paperspoon::application_input::ApplicationInput;
 use paperspoon::application_ui::ApplicationUi;
 use paperspoon::operator::{DiagnosticFrame, DiagnosticPattern};
 #[cfg(target_os = "macos")]
-use paperspoon::operator::{LiveCommand, OperatorCommand};
+use paperspoon::operator::{OperatorCommand, ProviderCommand};
 use std::io::Read;
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, mpsc};

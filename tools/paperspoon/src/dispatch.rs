@@ -11,7 +11,7 @@ use crate::live_now_playing::LiveNowPlaying;
 use crate::session::frame_sender::{ApplicationSend, FrameSender};
 use crate::session::server::FrameTarget;
 use crate::video::Video;
-use paperspoon::operator::{LiveCommand, OperatorCommand, VideoCommand};
+use paperspoon::operator::{OperatorCommand, ProviderCommand, VideoCommand};
 use paperspoon::operator_log::append_host_log_record;
 
 /// Forward one action line to Hammerspoon via `open -g hammerspoon://`.
@@ -121,7 +121,6 @@ impl Operator {
                     return Err("Video requires the current Mono1 viewport".into());
                 }
                 let stopped_video = self.video.stop().is_some();
-                let stopped_live = self.live.stop();
                 let started = self.video.start(
                     self.frame_sender.clone(),
                     target.clone(),
@@ -130,7 +129,7 @@ impl Operator {
                 );
                 if started.is_ok() {
                     let _ = self.application_viewport_tx.send(None);
-                } else if stopped_video || stopped_live {
+                } else if stopped_video {
                     self.restore_after_video(target)?;
                 }
                 started
@@ -155,16 +154,12 @@ impl Operator {
             return self.video_command(command, expected);
         }
         self.prepare_command(&command, expected)?;
-        let starting_live = matches!(command, OperatorCommand::LiveNowPlaying(LiveCommand::Start));
-        let stopped_video =
-            if starting_live || !matches!(command, OperatorCommand::LiveNowPlaying(_)) {
-                self.video.stop()
-            } else {
-                None
-            };
+        if let OperatorCommand::Provider(command) = command {
+            return self.dispatch_provider(command);
+        }
+        let stopped_video = self.video.stop();
         let outcome = self.send_command(command, expected);
-        if (outcome.is_err()
-            || (starting_live && self.frame_sender.frame_target(PixelFormat::Gray8).is_err()))
+        if outcome.is_err()
             && let Some(target) = stopped_video
         {
             self.restore_after_video(&target)?;
@@ -179,9 +174,9 @@ impl Operator {
     ) -> Result<(), String> {
         let format = match command {
             OperatorCommand::Frame(frame) => Some(frame.pixel_format()),
-            OperatorCommand::Jpeg(_) | OperatorCommand::NowPlaying => Some(PixelFormat::Gray8),
+            OperatorCommand::Jpeg(_) => Some(PixelFormat::Gray8),
             OperatorCommand::ApplicationFrame { .. } => Some(PixelFormat::Mono1),
-            OperatorCommand::LiveNowPlaying(_) => None,
+            OperatorCommand::Provider(_) => None,
             OperatorCommand::Video(_) => unreachable!("video command handled above"),
         };
         if let Some(format) = format {
@@ -195,7 +190,6 @@ impl Operator {
                     "PaperPad connection or viewport changed before the command could run".into(),
                 );
             }
-            self.live.stop();
         }
         Ok(())
     }
@@ -207,10 +201,9 @@ impl Operator {
     ) -> Result<String, String> {
         match command {
             OperatorCommand::Video(_) => unreachable!("video command handled above"),
-            OperatorCommand::LiveNowPlaying(command) => self.dispatch_live(expected, command),
+            OperatorCommand::Provider(_) => unreachable!(),
             OperatorCommand::Frame(frame) => self.send_diagnostic(frame, expected),
             OperatorCommand::Jpeg(path) => self.send_jpeg(&path, expected),
-            OperatorCommand::NowPlaying => self.send_now_playing(expected),
             OperatorCommand::ApplicationFrame { width, height } => {
                 self.send_application(expected, width, height)
             }
@@ -277,87 +270,20 @@ impl Operator {
         }
     }
 
-    fn send_now_playing(&self, expected: Option<&FrameTarget>) -> Result<String, String> {
-        match self.frame_sender.send_now_playing(expected) {
-            Ok(Some(now_playing)) => {
-                let sent = now_playing.sent;
-                let record = format!(
-                    "sent Now Playing frame id={} width={} height={} \
-                         bytes={} encode_us={} socket_write_us={} source=tui",
-                    sent.frame_id,
-                    now_playing.viewport.0,
-                    now_playing.viewport.1,
-                    sent.encoded_len,
-                    sent.encode_elapsed.as_micros(),
-                    sent.socket_write_elapsed.as_micros()
-                );
-                self.log_frame(&record);
-                Ok(format!("Sent Now Playing frame {}", sent.frame_id))
-            }
-            Ok(None) => Err("Now Playing frame not sent: no PaperPad connected".into()),
-            Err(error) => Err(format!("Now Playing frame error: {error}")),
-        }
-    }
-
-    fn dispatch_live(
-        &self,
-        expected: Option<&FrameTarget>,
-        command: LiveCommand,
-    ) -> Result<String, String> {
-        let Self {
-            live,
-            frame_sender,
-            application_ui,
-            application_viewport_tx,
-            ..
-        } = self;
+    fn dispatch_provider(&self, command: ProviderCommand) -> Result<String, String> {
+        let live = &self.live;
         let command_error = |error| format!("Now Playing command: {error}");
         match command {
-            LiveCommand::Start => live
-                .start()
-                .map(|()| {
-                    if live.connection_changed() {
-                        let _ = application_viewport_tx.send(None);
-                    }
-                    let status = live.status();
-                    operator_log::info!("{status}");
-                    status
-                })
-                .map_err(command_error),
-            LiveCommand::Stop => {
-                let mut restore_error = None;
-                if live.stop()
-                    && let Some(target) = expected
-                    && frame_sender
-                        .frame_target(PixelFormat::Mono1)
-                        .is_ok_and(|current| target.is_same(&current))
-                {
-                    let viewport = target.viewport();
-                    match frame_sender.send_application_to(application_ui, viewport, expected) {
-                        Ok(ApplicationSend::Sent(_) | ApplicationSend::Unchanged) => {
-                            let _ = application_viewport_tx.send(Some(viewport));
-                        }
-                        Ok(ApplicationSend::NoConnection) => {}
-                        Err(error) => {
-                            restore_error =
-                                Some(format!("applying grid after Now Playing stop: {error}"));
-                        }
-                    }
-                }
-                let status = live.status();
-                operator_log::info!("{status}");
-                restore_error.map_or(Ok(status), Err)
-            }
-            LiveCommand::Status => {
+            ProviderCommand::Status => {
                 let status = live.status();
                 operator_log::info!("{status}");
                 Ok(status)
             }
-            LiveCommand::Refresh => live
+            ProviderCommand::Refresh => live
                 .refresh()
                 .map(|()| "Now Playing refresh queued".into())
                 .map_err(command_error),
-            LiveCommand::Fake(change) => live
+            ProviderCommand::Fake(change) => live
                 .fake(change)
                 .map(|()| "Test provider change queued".into())
                 .map_err(command_error),

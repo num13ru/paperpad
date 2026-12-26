@@ -160,7 +160,7 @@ fn seek_editor_dispatches_fake_seek() {
         app.handle_key(TuiKey::Char(c));
     }
     let effect = app.handle_key(TuiKey::Enter).unwrap();
-    let Effect::Command(OperatorCommand::LiveNowPlaying(LiveCommand::Fake(FakeChange::Seek(
+    let Effect::Command(OperatorCommand::Provider(ProviderCommand::Fake(FakeChange::Seek(
         seconds,
     )))) = effect
     else {
@@ -182,15 +182,19 @@ fn fake_provider_disabled_blocks_fake_actions() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-fn now_playing_snapshot_dispatches_now_playing_frame() {
+fn provider_controls_do_not_require_a_display() {
     let mut app = app_with_context(test_context());
-    select_button(&mut app, 4, 4); // Snapshot
-    let effect = app.handle_key(TuiKey::Enter).unwrap();
-    assert!(matches!(
-        effect,
-        Effect::Command(OperatorCommand::NowPlaying)
-    ));
+    for (index, command) in [ProviderCommand::Status, ProviderCommand::Refresh]
+        .into_iter()
+        .enumerate()
+    {
+        select_button(&mut app, 4, index);
+        let Some(Effect::Command(actual)) = app.handle_key(TuiKey::Enter) else {
+            panic!()
+        };
+        assert_eq!(actual, OperatorCommand::Provider(command));
+        assert!(!actual.requires_target());
+    }
 }
 
 #[test]

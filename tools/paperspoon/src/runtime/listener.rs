@@ -112,7 +112,6 @@ pub(crate) fn run_listener(
         );
         options.tasks.connect(None);
         current.clear_if_current(&connection_token);
-        live.connection_changed();
         operator_log::info!("disconnected: {peer}");
     }
 }
@@ -163,11 +162,6 @@ impl Session<'_> {
                     {
                         operator_log::error!("log write error: {error}");
                     }
-                    if self.live.connection_changed() {
-                        self.rendered = None;
-                        self.input.set_viewport(&mut self.ui, None);
-                        continue;
-                    }
                     self.render_viewport();
                     continue;
                 }
@@ -186,12 +180,6 @@ impl Session<'_> {
     fn pointer(&mut self, pointer: paper_protocol::V2Pointer) {
         let peer = self.peer;
         let (phase, trace, correlation, record) = record_pointer(pointer);
-        if self.live.pointer(pointer) {
-            if let Err(error) = write_log_record(&mut self.file, &peer.to_string(), &record) {
-                operator_log::error!("log write error: {error}");
-            }
-            return;
-        }
         let Some(presented) = self.frame_sender.presented(self.viewport) else {
             self.input.set_viewport(&mut self.ui, None);
             return;
@@ -239,48 +227,44 @@ mod handshake;
 impl Session<'_> {
     fn render_hello(&mut self, hello: paper_protocol::V2Hello) {
         let peer = self.peer;
-        if !self.live.connection_changed() {
-            match replace_hello_frame(
-                self.frame_sender,
-                &mut self.ui,
-                &mut self.input,
-                &mut self.rendered,
-                self.viewport,
-                hello.pixel_formats(),
-            ) {
-                Ok(Some(hello_frame)) => {
-                    let sent = hello_frame.sent;
-                    let (kind, pattern) = match hello_frame.frame {
-                        AuthoritativeFrame::Application { .. } => ("application", String::new()),
-                        AuthoritativeFrame::Diagnostic(frame) => {
-                            ("diagnostic", format!(" pattern={}", frame.pattern_name()))
-                        }
-                        AuthoritativeFrame::Jpeg(_) => ("jpeg", String::new()),
-                        AuthoritativeFrame::NowPlaying(_) => ("nowplaying", String::new()),
-                    };
-                    let record = format!(
-                        "sent {kind} frame id={}{pattern} width={} height={} bytes={} \
-                         encode_us={} socket_write_us={} source=hello retained={}",
-                        sent.frame_id,
-                        self.viewport.0,
-                        self.viewport.1,
-                        sent.encoded_len,
-                        sent.encode_elapsed.as_micros(),
-                        sent.socket_write_elapsed.as_micros(),
-                        hello_frame.retained
-                    );
-                    operator_log::info!("{record}");
-                    if let Err(error) = write_log_record(&mut self.file, &peer.to_string(), &record)
-                    {
-                        operator_log::error!("frame log error: {error}");
+        match replace_hello_frame(
+            self.frame_sender,
+            &mut self.ui,
+            &mut self.input,
+            &mut self.rendered,
+            self.viewport,
+            hello.pixel_formats(),
+        ) {
+            Ok(Some(hello_frame)) => {
+                let sent = hello_frame.sent;
+                let (kind, pattern) = match hello_frame.frame {
+                    AuthoritativeFrame::Application { .. } => ("application", String::new()),
+                    AuthoritativeFrame::Diagnostic(frame) => {
+                        ("diagnostic", format!(" pattern={}", frame.pattern_name()))
                     }
+                    AuthoritativeFrame::Jpeg(_) => ("jpeg", String::new()),
+                };
+                let record = format!(
+                    "sent {kind} frame id={}{pattern} width={} height={} bytes={} \
+                         encode_us={} socket_write_us={} source=hello retained={}",
+                    sent.frame_id,
+                    self.viewport.0,
+                    self.viewport.1,
+                    sent.encoded_len,
+                    sent.encode_elapsed.as_micros(),
+                    sent.socket_write_elapsed.as_micros(),
+                    hello_frame.retained
+                );
+                operator_log::info!("{record}");
+                if let Err(error) = write_log_record(&mut self.file, &peer.to_string(), &record) {
+                    operator_log::error!("frame log error: {error}");
                 }
-                Ok(None) => {
-                    operator_log::error!("automatic hello frame not sent: no PaperPad connected");
-                }
-                Err(error) => {
-                    operator_log::error!("automatic hello frame error: {error}");
-                }
+            }
+            Ok(None) => {
+                operator_log::error!("automatic hello frame not sent: no PaperPad connected");
+            }
+            Err(error) => {
+                operator_log::error!("automatic hello frame error: {error}");
             }
         }
     }
@@ -430,10 +414,14 @@ fn dispatch_action(
     let dispatch = if revision != options.deck.revision() {
         "stale"
     } else if activation.intent.target == Target::Player {
-        activation
-            .intent
-            .media
-            .map_or("unavailable", |tap| live.widget(revision, tap))
+        if !options.media_enabled() {
+            "unavailable"
+        } else {
+            activation
+                .intent
+                .media
+                .map_or("unavailable", |tap| live.widget(revision, tap))
+        }
     } else if let Target::Page(id) = &activation.intent.target {
         options.deck.navigate(revision, Some(id));
         "page"

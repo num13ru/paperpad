@@ -38,7 +38,7 @@ impl FrameSender {
         matches!(
             state.authoritative,
             Some(AuthoritativeFrame::Application { .. })
-        ) && !(state.live_active && self.frame_target(PixelFormat::Gray8).is_ok())
+        )
     }
 
     pub(crate) fn feedback(
@@ -56,7 +56,7 @@ impl FrameSender {
         let expected = target.clone();
         self.send_application_locked(&mut state, ui, viewport, true, Some(&expected))
     }
-    pub(crate) fn player_target(&self) -> Option<(FrameTarget, u64)> {
+    pub(crate) fn player_target(&self) -> Option<(FrameTarget, u64, u64)> {
         let state = self.state.lock().unwrap();
         if !self.application_visible(&state) {
             return None;
@@ -66,7 +66,7 @@ impl FrameSender {
         self.frame_target(PixelFormat::Mono1)
             .ok()?
             .is_same(target)
-            .then(|| (target.clone(), revision))
+            .then(|| (target.clone(), revision, state.application_epoch))
     }
     pub(crate) fn presented(&self, viewport: (u16, u16)) -> Option<ApplicationUi> {
         let state = self.state.lock().unwrap();
@@ -89,7 +89,7 @@ impl FrameSender {
         let Some((target, ui)) = state.application_display.clone() else {
             return Ok(ApplicationSend::NoConnection);
         };
-        if state.live_active || viewport != target.viewport() {
+        if viewport != target.viewport() {
             return Ok(ApplicationSend::Unchanged);
         }
         if !self
@@ -117,9 +117,6 @@ impl FrameSender {
         target: Option<&FrameTarget>,
     ) -> Result<ApplicationSend, String> {
         let mut state = self.state.lock().expect("frame sender lock");
-        if state.live_active && self.current.frame_target(PixelFormat::Gray8).is_ok() {
-            return Ok(ApplicationSend::Unchanged);
-        }
         self.send_application_locked(&mut state, ui, viewport, true, target)
     }
 
@@ -160,6 +157,12 @@ impl FrameSender {
             return Ok(ApplicationSend::Unchanged);
         }
         let display = self.frame_target(PixelFormat::Mono1).ok();
+        let continuing = self.application_visible(state)
+            && state
+                .application_display
+                .as_ref()
+                .zip(display.as_ref())
+                .is_some_and(|((old, _), new)| old.is_same(new));
         let sent = self.send_locked(
             state,
             PixelFormat::Mono1,
@@ -172,6 +175,9 @@ impl FrameSender {
         )?;
         match sent {
             Some(sent) => {
+                if !continuing {
+                    state.application_epoch = sent.frame_id;
+                }
                 state.application_display = display.map(|target| (target, ui.clone()));
                 state.last_application_frame = Some(candidate);
                 Ok(ApplicationSend::Sent(sent))
@@ -186,9 +192,6 @@ impl FrameSender {
         viewport: (u16, u16),
     ) -> Result<Option<SentFrame>, String> {
         let mut state = self.state.lock().expect("frame sender lock");
-        if state.live_active && self.current.frame_target(PixelFormat::Gray8).is_ok() {
-            return Ok(None);
-        }
         state.last_application_frame = None;
         match self.send_application_locked(&mut state, ui, viewport, false, None)? {
             ApplicationSend::Sent(sent) => Ok(Some(sent)),

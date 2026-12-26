@@ -78,7 +78,11 @@ impl Playback {
 
     pub fn controllable_track(&self) -> Option<&Track> {
         match self {
-            Self::Playing(track) | Self::Paused(track) if track.id.is_some() => Some(track),
+            Self::Playing(track) | Self::Paused(track)
+                if track.id.as_ref().is_some_and(|id| !id.is_empty()) =>
+            {
+                Some(track)
+            }
             _ => None,
         }
     }
@@ -128,13 +132,13 @@ impl Playback {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PlaybackCommand {
-    RevealTrack,
+    OpenMusic,
     Previous,
-    PlayPause,
+    PlayPause(bool),
     Next,
     Seek(f64),
-    ToggleShuffle,
-    CycleRepeat,
+    ToggleShuffle(bool),
+    CycleRepeat(RepeatMode),
 }
 
 pub trait MediaProvider: Send {
@@ -149,9 +153,9 @@ pub trait MediaProvider: Send {
         command: PlaybackCommand,
         cancel: &AtomicBool,
     ) -> Result<(), String>;
-    fn artwork(&mut self, track_id: &str, cancel: &AtomicBool)
-    -> Result<Option<GrayImage>, String>;
+    fn artwork_loader(&self) -> ArtworkLoader;
 }
+pub type ArtworkLoader = fn(&str, &AtomicBool) -> Result<Option<GrayImage>, String>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FakeChange {
@@ -287,16 +291,18 @@ impl MediaProvider for FakeMusic {
         command: PlaybackCommand,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        self.check_track(track_id, cancel)?;
+        if command != PlaybackCommand::OpenMusic {
+            self.check_track(track_id, cancel)?;
+        }
         let now = Instant::now();
         match command {
-            PlaybackCommand::RevealTrack => {}
+            PlaybackCommand::OpenMusic => {}
             PlaybackCommand::Previous => {
                 self.index = (self.index + Self::IDS.len() - 1) % Self::IDS.len();
                 self.position = 0.0;
                 self.anchor = now;
             }
-            PlaybackCommand::PlayPause => self.change(
+            PlaybackCommand::PlayPause(was) if was == self.playing => self.change(
                 if self.playing {
                     FakeChange::Pause
                 } else {
@@ -311,29 +317,33 @@ impl MediaProvider for FakeMusic {
                 self.change(FakeChange::Seek(position), now);
             }
             PlaybackCommand::Seek(_) => return Err("seek position or duration unavailable".into()),
-            PlaybackCommand::ToggleShuffle => self.shuffle = !self.shuffle,
-            PlaybackCommand::CycleRepeat => self.repeat = self.repeat.next(),
+            PlaybackCommand::ToggleShuffle(was) if was == self.shuffle => {
+                self.shuffle = !self.shuffle
+            }
+            PlaybackCommand::CycleRepeat(was) if was == self.repeat => {
+                self.repeat = self.repeat.next()
+            }
+            _ => return Err("playback changed".into()),
         }
         Ok(())
     }
 
-    fn artwork(
-        &mut self,
-        track_id: &str,
-        cancel: &AtomicBool,
-    ) -> Result<Option<GrayImage>, String> {
-        match track_id {
-            "first" => Ok(Some(GrayImage::from_fn(192, 192, |x, y| {
-                image::Luma([(x + y / 3) as u8])
-            }))),
-            "second" => {
-                fake_delay(cancel, Duration::from_millis(500))?;
-                Ok(Some(GrayImage::from_fn(192, 192, |x, y| {
-                    image::Luma([if (x / 24 + y / 24) % 2 == 0 { 55 } else { 195 }])
-                })))
-            }
-            _ => Ok(None),
+    fn artwork_loader(&self) -> ArtworkLoader {
+        fake_artwork
+    }
+}
+fn fake_artwork(track_id: &str, cancel: &AtomicBool) -> Result<Option<GrayImage>, String> {
+    match track_id {
+        "first" => Ok(Some(GrayImage::from_fn(192, 192, |x, y| {
+            image::Luma([(x + y / 3) as u8])
+        }))),
+        "second" => {
+            fake_delay(cancel, Duration::from_millis(500))?;
+            Ok(Some(GrayImage::from_fn(192, 192, |x, y| {
+                image::Luma([if (x / 24 + y / 24) % 2 == 0 { 55 } else { 195 }])
+            })))
         }
+        _ => Ok(None),
     }
 }
 

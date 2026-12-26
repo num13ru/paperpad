@@ -1,4 +1,4 @@
-//! PaperSpoon's fullscreen operator console and internal Now Playing helper.
+//! PaperSpoon's operator console.
 
 use std::env;
 use std::io::{self, IsTerminal};
@@ -14,29 +14,6 @@ use options::parse_options;
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = env::args().collect();
-    if args.get(1).map(String::as_str) == Some(paperspoon::now_playing::HELPER_ARGUMENT) {
-        if args.len() != 4 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "internal Now Playing helper requires width and height",
-            ));
-        }
-        let parse_dimension = |value: &str, name: &str| {
-            value
-                .parse::<u16>()
-                .ok()
-                .filter(|value| *value > 0)
-                .ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("invalid internal Now Playing helper {name}"),
-                    )
-                })
-        };
-        let width = parse_dimension(&args[2], "width")?;
-        let height = parse_dimension(&args[3], "height")?;
-        paperspoon::now_playing::run_helper(width, height);
-    }
 
     let opts =
         parse_options(&args).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;

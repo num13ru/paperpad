@@ -44,8 +44,8 @@ impl CommandObservation {
             return false;
         };
         match self.command {
-            PlaybackCommand::RevealTrack => false,
-            PlaybackCommand::PlayPause => after.label() != self.before.label(),
+            PlaybackCommand::OpenMusic => false,
+            PlaybackCommand::PlayPause(_) => after.label() != self.before.label(),
             PlaybackCommand::Next | PlaybackCommand::Previous => {
                 self.before
                     .track()
@@ -64,12 +64,12 @@ impl CommandObservation {
                         .position(now)
                         .is_some_and(|position| (seconds - position).abs() <= 2.0)
             }
-            PlaybackCommand::ToggleShuffle => self
+            PlaybackCommand::ToggleShuffle(_) => self
                 .before
                 .track()
                 .and_then(|before| before.shuffle)
                 .is_some_and(|before| track.shuffle == Some(!before)),
-            PlaybackCommand::CycleRepeat => self
+            PlaybackCommand::CycleRepeat(_) => self
                 .before
                 .track()
                 .and_then(|before| before.repeat)
@@ -103,28 +103,16 @@ pub(super) fn media_loop(
             result,
         );
 
-        match receiver.recv_timeout(delay.saturating_sub(started.elapsed())) {
+        let work = if shared.state.lock().unwrap().visible {
+            receiver.recv_timeout(delay.saturating_sub(started.elapsed()))
+        } else {
+            receiver
+                .recv()
+                .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+        };
+        match work {
             Ok(_) if shared.cancel.load(Ordering::Relaxed) => return,
-            Ok(MediaWork::Command {
-                target_revision,
-                track_revision,
-                track_id,
-                command,
-            }) => {
-                let Some(before) =
-                    current_playback(shared, target_revision, track_revision, &track_id)
-                else {
-                    continue;
-                };
-                run_command(
-                    shared,
-                    provider.as_mut(),
-                    &track_id,
-                    command,
-                    before,
-                    &mut observe_command,
-                );
-            }
+            Ok(MediaWork::Resume) => {}
             Ok(MediaWork::Embedded(request)) => {
                 let resolved = request
                     .validate()
@@ -156,20 +144,6 @@ pub(super) fn media_loop(
     }
 }
 
-fn current_playback(
-    shared: &Shared,
-    target_revision: u64,
-    track_revision: u64,
-    track_id: &str,
-) -> Option<Playback> {
-    let state = shared.state.lock().expect("Now Playing state");
-    if state.target_revision != target_revision || state.track_revision != track_revision {
-        return None;
-    }
-    let track = state.playback.controllable_track()?;
-    (track.id.as_deref() == Some(track_id)).then(|| state.playback.clone())
-}
-
 fn run_command(
     shared: &Shared,
     provider: &mut dyn MediaProvider,
@@ -186,7 +160,7 @@ fn run_command(
         if result.is_ok() { "ok" } else { "error" },
     ));
     match result {
-        Ok(()) if command != PlaybackCommand::RevealTrack => {
+        Ok(()) if command != PlaybackCommand::OpenMusic => {
             *pending = Some(CommandObservation::new(started, command, before));
         }
         Ok(()) => {}
@@ -259,7 +233,7 @@ fn apply_sample(
     delay
 }
 
-pub(super) fn artwork_loop(shared: &Shared, mut provider: Box<dyn MediaProvider>) {
+pub(super) fn artwork_loop(shared: &Shared, load: paperspoon::now_playing_provider::ArtworkLoader) {
     let mut cache: VecDeque<(String, Option<Arc<DynamicImage>>)> = VecDeque::new();
     let mut last_request: Option<ArtworkRequest> = None;
     loop {
@@ -287,8 +261,7 @@ pub(super) fn artwork_loop(shared: &Shared, mut provider: Box<dyn MediaProvider>
         let started = Instant::now();
         let result = match cached {
             Some((_, artwork)) if !forced => Ok(artwork),
-            _ => provider
-                .artwork(&request.track_id, &shared.cancel)
+            _ => load(&request.track_id, &shared.cancel)
                 .map(|artwork| artwork.map(|artwork| Arc::new(DynamicImage::ImageLuma8(artwork)))),
         };
         if shared.cancel.load(Ordering::Relaxed) {
