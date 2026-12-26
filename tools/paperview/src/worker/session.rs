@@ -113,8 +113,7 @@ fn receive_session(
 
 fn open_session(config: &WorkerConfig) -> Result<(TcpStream, Option<v3::Encodings>), String> {
     let (stream, encodings) = connect_session(
-        &config.host,
-        config.port,
+        (&config.host, config.port, config.pairing.as_deref()),
         config.viewport_width,
         config.viewport_height,
         config.connect_timeout,

@@ -6,3 +6,4 @@ mod image_frame;
 pub(crate) mod inbound;
 pub(crate) mod latency;
 pub(crate) mod server;
+pub(crate) mod tasks;

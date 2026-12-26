@@ -8,6 +8,7 @@ pub(crate) const USAGE: &str = "Usage: paperview [OPTIONS]
 Options:
   --host HOST             PaperSpoon host (default: 127.0.0.1)
   --port PORT             PaperSpoon TCP port (default: 5581)
+  --pairing DIR           Require mutual TLS with this identity (default port 5582)
   --viewport WIDTHxHEIGHT Negotiated PPFB viewport (default: 1272x1624)
   --save-dir DIR          Existing directory for source PNGs written with S
   --transport MODE         auto (default), v2, v3-raw, v3-auto, or v3-zstd
@@ -21,6 +22,7 @@ const DEFAULT_VIEWPORT_HEIGHT: u16 = 1624;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Options {
+    pub(crate) pairing: Option<PathBuf>,
     pub(crate) host: String,
     pub(crate) port: u16,
     pub(crate) viewport_width: u16,
@@ -34,6 +36,7 @@ pub(crate) struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            pairing: None,
             host: DEFAULT_HOST.to_string(),
             port: DEFAULT_TCP_PORT,
             viewport_width: DEFAULT_VIEWPORT_WIDTH,
@@ -78,6 +81,13 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Par
             "-h" | "--help" => return Ok(ParseOutcome::Help),
             "--transport-diagnostics" => options.transport_diagnostics = true,
             "--interactive" => options.interactive = true,
+            "--pairing" => {
+                let path = next_os_value(&mut arguments, &argument)?;
+                if path.is_empty() {
+                    return Err("empty pairing path".into());
+                }
+                options.pairing = Some(path.into());
+            }
             "--save-dir" => {
                 options.save_dir = Some(parse_save_dir(next_os_value(&mut arguments, &argument)?)?);
             }
@@ -90,6 +100,9 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Par
             }
             _ => return Err(format!("unexpected argument {argument:?}")),
         }
+    }
+    if options.pairing.is_some() && !seen.contains("--port") {
+        options.port = paper_pair::PORT
     }
     Ok(ParseOutcome::Run(options))
 }
@@ -208,10 +221,20 @@ mod tests {
     }
 
     #[test]
+    fn pairing_selects_secure_port() {
+        let Ok(ParseOutcome::Run(options)) = parse_strings(&["--pairing", "client"]) else {
+            panic!("pairing not accepted")
+        };
+        assert_eq!(options.port, paper_pair::PORT);
+        assert!(parse_strings(&["--pairing", ""]).is_err());
+    }
+
+    #[test]
     fn defaults_match_local_paperspoon_and_paperwhite_viewport() {
         assert_eq!(
             parse_strings(&[]),
             Ok(ParseOutcome::Run(Options {
+                pairing: None,
                 host: "127.0.0.1".to_string(),
                 port: 5581,
                 viewport_width: 1272,
@@ -239,6 +262,7 @@ mod tests {
                 "--interactive",
             ]),
             Ok(ParseOutcome::Run(Options {
+                pairing: None,
                 host: "paperspoon.local".to_string(),
                 port: 6000,
                 viewport_width: 800,

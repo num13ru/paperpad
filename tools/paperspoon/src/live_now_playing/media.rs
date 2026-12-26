@@ -125,6 +125,21 @@ pub(super) fn media_loop(
                     &mut observe_command,
                 );
             }
+            Ok(MediaWork::Embedded(request)) => {
+                let resolved = request
+                    .validate()
+                    .and_then(|tap| shared.state.lock().unwrap().resolve(tap));
+                if let Some((before, id, command)) = resolved {
+                    run_command(
+                        shared,
+                        provider.as_mut(),
+                        &id,
+                        command,
+                        before,
+                        &mut observe_command,
+                    );
+                }
+            }
             Ok(MediaWork::Fake(change)) => {
                 if let Err(error) = provider.simulate(change, Instant::now()) {
                     operator_log::error!("Now Playing simulation: {error}");

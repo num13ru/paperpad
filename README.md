@@ -61,9 +61,14 @@ Select **Now Playing → Start** to begin live updates. Launch with
 
 ### Preview an application deck
 
+For automatic authorization of host tasks, [pair the Kindle over USB](docs/pairing.md).
+Paired clients use mutual TLS on TCP 5582. Legacy clients keep TCP 5581
+and cannot launch real catalog tasks.
+
 ```sh
 nix develop -c cargo run -p paperspoon -- 5581 paperspoon.log \
-  --deck=tools/paperspoon/examples/deck.toml --deck-provider=fake --no-forward-url
+  --deck=tools/paperspoon/examples/deck-workspace.toml \
+  --deck-provider=fake --now-playing-fake --no-forward-url
 ```
 
 Connect [PaperView](docs/paperview-development-workflow.md) with
@@ -72,6 +77,9 @@ Connect [PaperView](docs/paperview-development-workflow.md) with
 `--deck-provider=hammerspoon`. Keep `--no-forward-url` until the connected
 client and network are trusted. To return to the numbered grid, omit the deck
 flags and move any default deck file aside before restarting.
+
+Tap Music for the embedded player or Dev for the simulated build.
+Ctrl+B returns Home and Ctrl+Y follows the focused app.
 
 ### Play Bad Apple
 

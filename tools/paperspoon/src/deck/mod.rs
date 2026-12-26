@@ -1,12 +1,67 @@
 use serde::Deserialize;
 mod icons;
+mod pages;
 mod state;
 pub use icons::Icon;
+use pages::Book;
 pub use state::*;
 use std::sync::Arc;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spans() {
+        Deck::parse(include_str!("../../examples/deck-workspace.toml")).unwrap();
+        let parse = |slot, cols, rows, extra: &str| {
+            Deck::parse(&format!(
+                "version=1\ngrid={{columns=3,rows=3}}\nkeys=[{{kind='widget',id='now_playing',slot={slot},col_span={cols},row_span={rows}}}{extra}]"
+            ))
+        };
+        for (slot, c, r) in [
+            (1, 0, 1),
+            (1, 1, 0),
+            (3, 2, 1),
+            (9, 1, 2),
+            (2, 255, 1),
+            (1, 1, 256),
+        ] {
+            assert!(parse(slot, c, r, "").is_err())
+        }
+        let e = parse(1, 3, 2, ",{kind='follow',label='x',slot=5}").unwrap_err();
+        assert!(e.contains("home") && e.contains('1') && e.contains('5'));
+    }
+    #[test]
+    fn page_validation() {
+        Deck::parse(include_str!("../../examples/deck-pages.toml")).unwrap();
+        for invalid in [
+            "pages=[]",
+            "keys=[]\npages=[{id='p'}]",
+            "pages=[{id='p'},{id='p'}]",
+            "pages=[{id='p'}]\ndefault_page='bad'",
+            "pages=[{id='p',keys=[{slot=1,kind='page',label='x',target='bad'}]}]",
+            "profiles=[{bundle_id='x',page='p'},{bundle_id='x',page='p'}]\npages=[{id='p'}]",
+        ] {
+            assert!(
+                Deck::parse(&format!("version=1\ngrid={{columns=2,rows=1}}\n{invalid}")).is_err()
+            );
+        }
+    }
+    #[test]
+    fn controls_are_strict_and_share_ids() {
+        let deck = Deck::parse(include_str!("../../examples/deck-controls.toml")).unwrap();
+        assert_eq!(deck.target(2), deck.target(5));
+        for key in [
+            "kind='task',id='build',argv=['bad']",
+            "kind='toggle',id='unsupported'",
+        ] {
+            assert!(
+                Deck::parse(&format!(
+                    "version=1\ngrid={{columns=1,rows=1}}\nkeys=[{{slot=1,label='test',{key}}}]"
+                ))
+                .is_err()
+            );
+        }
+    }
     #[test]
     fn invalid_config() {
         for grid in ["0,rows=1", "16,rows=16", "1,rows=256", "1,rows=1,extra=0"] {
@@ -46,14 +101,21 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(deck.bundles().len(), 1);
-        assert_eq!(deck.target(1).unwrap().1, Some(WhenActive::Keep));
-        assert_eq!(deck.target(2).unwrap().1, Some(WhenActive::Hide));
-        assert_eq!(deck.label(1), "Editor");
+        assert!(matches!(
+            deck.target(1),
+            Some(Target::App(_, WhenActive::Keep))
+        ));
+        assert!(matches!(
+            deck.target(2),
+            Some(Target::App(_, WhenActive::Hide))
+        ));
+        assert_eq!(deck.view().page.label(1), "Editor");
         let mut state = Snapshot::default();
         state.observe("com.example.Editor", Status::Focused);
         state.busy.insert("com.example.Editor".into());
-        assert_eq!(deck.display(1, &state), deck.display(2, &state));
-        assert_eq!(deck.label(2), "Work");
+        let view = deck.view();
+        assert_eq!(view.page.display(1, &state), view.page.display(2, &state));
+        assert_eq!(view.page.label(2), "Work");
     }
 
     #[cfg(target_os = "macos")]
@@ -66,6 +128,8 @@ mod tests {
         let load = || {
             Deck::load(Some(&path))
                 .unwrap()
+                .view()
+                .page
                 .display(1, &Snapshot::default())
                 .unwrap()
                 .metadata
@@ -106,8 +170,26 @@ use std::{
 struct Config {
     version: u8,
     grid: Grid,
+    keys: Option<Vec<Placement>>,
+    pages: Option<Vec<PageConfig>>,
+    default_page: Option<String>,
     #[serde(default)]
-    keys: Vec<Key>,
+    profiles: Vec<Profile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profile {
+    bundle_id: String,
+    page: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageConfig {
+    id: String,
+    #[serde(default)]
+    keys: Vec<Placement>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,8 +200,43 @@ struct Grid {
 }
 
 #[derive(Debug, Deserialize)]
+struct Placement {
+    #[serde(default = "one")]
+    col_span: u8,
+    #[serde(default = "one")]
+    row_span: u8,
+    #[serde(flatten)]
+    key: Key,
+}
+fn one() -> u8 {
+    1
+}
+#[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Key {
+    Widget {
+        slot: u8,
+        id: String,
+    },
+    Page {
+        slot: u8,
+        label: String,
+        target: String,
+    },
+    Follow {
+        slot: u8,
+        label: String,
+    },
+    Toggle {
+        slot: u8,
+        id: String,
+        label: String,
+    },
+    Task {
+        slot: u8,
+        id: String,
+        label: String,
+    },
     Action {
         slot: u8,
         id: String,
@@ -143,18 +260,48 @@ pub enum WhenActive {
     Hide,
 }
 
+pub const MUTE: &str = "audio.output_muted";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Player,
+    Page(String),
+    Follow,
+    App(String, WhenActive),
+    Action(String),
+    Task(String),
+    Mute,
+}
+
+impl Target {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Player => "now_playing",
+            Self::Page(id) => id,
+            Self::Follow => "follow",
+            Self::App(id, _) | Self::Action(id) | Self::Task(id) => id,
+            Self::Mute => MUTE,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Button {
     icon: Option<Arc<Icon>>,
     automatic_label: bool,
-    app: Option<WhenActive>,
-    pub id: String,
+    target: Target,
     pub label: String,
 }
 
 #[derive(Debug)]
 pub struct Deck {
     state: state::Shared,
+    source: Option<PathBuf>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Page {
+    spans: BTreeMap<u8, (u16, u16)>,
     pub(crate) columns: u16,
     pub(crate) rows: u16,
     buttons: BTreeMap<u8, Button>,
@@ -180,26 +327,28 @@ impl Default for Deck {
                 (
                     slot,
                     Button {
-                        app: None,
+                        target: Target::Action(id.into()),
                         automatic_label: false,
                         icon: None,
-                        id: id.into(),
                         label: slot.to_string(),
                     },
                 )
             })
             .collect();
-        Self {
+        Self::from_book(Book::single(Page {
             columns: 3,
             rows: 3,
             buttons,
             builtin: true,
-            state: Default::default(),
-        }
+            spans: Default::default(),
+        }))
     }
 }
 
-impl Deck {
+impl Page {
+    pub(crate) fn span(&self, id: u8) -> (u16, u16) {
+        self.spans.get(&id).copied().unwrap_or((1, 1))
+    }
     pub(crate) fn slots(&self) -> impl ExactSizeIterator<Item = u8> + '_ {
         self.buttons.keys().copied()
     }
@@ -207,7 +356,12 @@ impl Deck {
     pub(crate) fn label(&self, slot: u8) -> &str {
         &self.buttons[&slot].label
     }
+}
 
+impl Deck {
+    pub fn source(&self) -> Option<&Path> {
+        self.source.as_deref()
+    }
     pub fn load(explicit: Option<&Path>) -> Result<Self, String> {
         let default = env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -225,6 +379,10 @@ impl Deck {
         fs::read_to_string(path)
             .map_err(|e| e.to_string())
             .and_then(|s| Self::parse_in(&s, path.parent().unwrap_or(Path::new("."))))
+            .map(|mut deck| {
+                deck.source = Some(path.to_owned());
+                deck
+            })
             .map_err(|e| format!("{}: {e}", path.display()))
     }
 
@@ -234,32 +392,96 @@ impl Deck {
 
     fn parse_in(source: &str, dir: &Path) -> Result<Self, String> {
         let config: Config = toml::from_str(source).map_err(|e| e.to_string())?;
-        config.validate(dir)
+        Book::validate(config, dir).map(Self::from_book)
     }
 }
 
-impl Config {
-    fn validate(self, dir: &Path) -> Result<Deck, String> {
-        if self.version != 1 {
-            return Err(format!("unsupported deck version {}", self.version));
-        }
-        let Grid { columns, rows } = self.grid;
+impl PageConfig {
+    fn validate(
+        self,
+        dir: &Path,
+        grid: &Grid,
+        resources: &mut BTreeMap<PathBuf, Option<Arc<Icon>>>,
+    ) -> Result<Page, String> {
+        let Grid { columns, rows } = *grid;
         let count = columns
             .checked_mul(rows)
             .filter(|n| *n > 0)
             .ok_or("grid must contain 1..=255 slots")?;
         let mut buttons = BTreeMap::new();
-        let mut resources = BTreeMap::new();
-        for key in self.keys {
+        let mut spans = BTreeMap::new();
+        let mut occupied = [0u8; 256];
+        for Placement {
+            col_span,
+            row_span,
+            key,
+        } in self.keys
+        {
             let (slot, button) = match key {
-                Key::Action { slot, id, label } => (
+                Key::Widget { slot, id } => {
+                    if id != "now_playing" {
+                        return Err(format!("unsupported widget at slot {slot}"));
+                    }
+                    (
+                        slot,
+                        Button {
+                            target: Target::Player,
+                            label: "Now Playing".into(),
+                            icon: None,
+                            automatic_label: false,
+                        },
+                    )
+                }
+                Key::Page {
+                    slot,
+                    label,
+                    target,
+                } => (
                     slot,
                     Button {
-                        id,
+                        target: Target::Page(target),
+                        label,
+                        icon: None,
+                        automatic_label: false,
+                    },
+                ),
+                Key::Follow { slot, label } => (
+                    slot,
+                    Button {
+                        target: Target::Follow,
+                        label,
+                        icon: None,
+                        automatic_label: false,
+                    },
+                ),
+                Key::Task { slot, id, label } => (
+                    slot,
+                    Button {
+                        target: Target::Task(id),
                         label,
                         automatic_label: false,
                         icon: None,
-                        app: None,
+                    },
+                ),
+                Key::Toggle { slot, id, label } if id == MUTE => (
+                    slot,
+                    Button {
+                        target: Target::Mute,
+                        label,
+                        automatic_label: false,
+                        icon: None,
+                    },
+                ),
+                Key::Toggle { slot, .. } => {
+                    return Err(format!("unsupported toggle at slot {slot}"));
+                }
+                Key::Action { slot, id, label } => (
+                    slot,
+                    Button {
+                        target: Target::Action(id),
+                        label,
+                        automatic_label: false,
+                        icon: None,
                     },
                 ),
                 Key::App {
@@ -281,34 +503,50 @@ impl Config {
                         label: label.unwrap_or_else(|| {
                             bundle_id.rsplit('.').next().unwrap_or_default().into()
                         }),
-                        id: bundle_id,
-                        app: Some(when_active),
+                        target: Target::App(bundle_id, when_active),
                     },
                 ),
             };
             // Only URL-unreserved ASCII. Trace query values are integers.
-            if button.id.is_empty()
-                || button.id.len() > 255
-                || !button
-                    .id
+            let id = button.target.id();
+            if id.is_empty()
+                || id.len() > 255
+                || !id
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
             {
                 return Err(format!("invalid identifier at slot {slot}"));
             }
-            if button.label.trim().is_empty()
-                || !(1..=count).contains(&slot)
-                || buttons.insert(slot, button).is_some()
-            {
+            if button.label.trim().is_empty() || !(1..=count).contains(&slot) {
                 return Err(format!("duplicate, empty or out-of-range slot {slot}"));
             }
+            let x = (slot - 1) % columns;
+            let y = (slot - 1) / columns;
+            if col_span == 0
+                || row_span == 0
+                || x.checked_add(col_span).is_none_or(|end| end > columns)
+                || y.checked_add(row_span).is_none_or(|end| end > rows)
+            {
+                return Err(format!("invalid span at slot {slot}"));
+            }
+            for row in y..y + row_span {
+                for col in x..x + col_span {
+                    let anchor = &mut occupied[usize::from(row * columns + col)];
+                    if *anchor != 0 {
+                        return Err(format!("overlap between slots {anchor} and {slot}"));
+                    }
+                    *anchor = slot;
+                }
+            }
+            spans.insert(slot, (col_span.into(), row_span.into()));
+            buttons.insert(slot, button);
         }
-        Ok(Deck {
+        Ok(Page {
+            spans,
             columns: columns.into(),
             rows: rows.into(),
             buttons,
             builtin: false,
-            state: Default::default(),
         })
     }
 }

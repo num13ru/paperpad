@@ -127,6 +127,9 @@ pub(crate) struct FrameTarget {
 }
 
 impl FrameTarget {
+    pub(crate) fn same_connection(&self, other: &Self) -> bool {
+        self.token.matches(&other.token)
+    }
     pub(crate) fn viewport(&self) -> (u16, u16) {
         self.viewport
     }

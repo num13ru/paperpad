@@ -1,0 +1,128 @@
+version = 1
+default_page = "home"
+
+[grid]
+columns = 3
+rows = 3
+
+[[profiles]]
+bundle_id = "net.kovidgoyal.kitty"
+page = "dev"
+
+[[profiles]]
+bundle_id = "com.apple.Music"
+page = "music"
+
+[[pages]]
+id = "home"
+
+[[pages.keys]]
+slot = 1
+kind = "app"
+bundle_id = "net.kovidgoyal.kitty"
+
+[[pages.keys]]
+slot = 2
+kind = "app"
+bundle_id = "com.apple.Music"
+
+[[pages.keys]]
+slot = 3
+kind = "app"
+bundle_id = "com.apple.Safari"
+
+[[pages.keys]]
+slot = 4
+kind = "task"
+id = "paper.build"
+label = "Build"
+col_span = 2
+
+[[pages.keys]]
+slot = 6
+kind = "toggle"
+id = "audio.output_muted"
+label = "Mute"
+
+[[pages.keys]]
+slot = 7
+kind = "page"
+target = "dev"
+label = "Dev"
+
+[[pages.keys]]
+slot = 8
+kind = "page"
+target = "music"
+label = "Music"
+
+[[pages.keys]]
+slot = 9
+kind = "follow"
+label = "Auto"
+
+[[pages]]
+id = "dev"
+
+[[pages.keys]]
+slot = 1
+kind = "task"
+id = "paper.build"
+label = "Build PaperSpoon"
+col_span = 3
+
+[[pages.keys]]
+slot = 4
+kind = "toggle"
+id = "audio.output_muted"
+label = "Mute"
+
+[[pages.keys]]
+slot = 5
+kind = "action"
+id = "media.play_pause"
+label = "Play / Pause"
+
+[[pages.keys]]
+slot = 7
+kind = "page"
+target = "home"
+label = "Home"
+
+[[pages.keys]]
+slot = 8
+kind = "page"
+target = "music"
+label = "Music"
+
+[[pages.keys]]
+slot = 9
+kind = "follow"
+label = "Auto"
+
+[[pages]]
+id = "music"
+
+[[pages.keys]]
+slot = 1
+kind = "widget"
+id = "now_playing"
+col_span = 3
+row_span = 2
+
+[[pages.keys]]
+slot = 7
+kind = "page"
+target = "home"
+label = "Home"
+
+[[pages.keys]]
+slot = 8
+kind = "toggle"
+id = "audio.output_muted"
+label = "Mute"
+
+[[pages.keys]]
+slot = 9
+kind = "follow"
+label = "Auto"

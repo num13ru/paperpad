@@ -2,10 +2,10 @@
 //! hello negotiation, retained-frame resend, pointer/action dispatch, and
 //! per-connection log records.
 
+pub(crate) use handshake::Listeners;
 use std::fs::OpenOptions;
 use std::io::BufReader;
 use std::net::SocketAddr;
-use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -40,7 +40,7 @@ struct Session<'a> {
 }
 
 pub(crate) fn run_listener(
-    listener: TcpListener,
+    listener: Listeners,
     options: &Options,
     current: CurrentConnection,
     frame_sender: FrameSender,
@@ -51,7 +51,7 @@ pub(crate) fn run_listener(
     let log_path = &options.log_path;
     let compression = options.compression;
     while !status.stopping() {
-        let Some(mut stream) = handshake::accept(&listener) else {
+        let Some((mut stream, peer, identity)) = listener.accept() else {
             continue;
         };
         let tracked = match status.track(&stream) {
@@ -63,9 +63,6 @@ pub(crate) fn run_listener(
                 continue;
             }
         };
-        let peer = stream
-            .peer_addr()
-            .unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], 0)));
         operator_log::info!("connected: {peer}");
 
         // A new connection has not received any application frame yet.
@@ -101,6 +98,9 @@ pub(crate) fn run_listener(
             viewport: (hello.viewport_width(), hello.viewport_height()),
             rendered: None,
         };
+        options
+            .tasks
+            .authenticate(connection_token.at_viewport(session.viewport), identity);
         session.render_hello(hello);
         session.receive(
             reader,
@@ -110,6 +110,7 @@ pub(crate) fn run_listener(
             &connection_token,
             &tracked,
         );
+        options.tasks.connect(None);
         current.clear_if_current(&connection_token);
         live.connection_changed();
         operator_log::info!("disconnected: {peer}");
@@ -191,6 +192,14 @@ impl Session<'_> {
             }
             return;
         }
+        let Some(presented) = self.frame_sender.presented(self.viewport) else {
+            self.input.set_viewport(&mut self.ui, None);
+            return;
+        };
+        self.ui = presented;
+        if !self.input.is_active() {
+            self.input.set_viewport(&mut self.ui, Some(self.viewport));
+        }
         let input_result = self.input.handle_pointer(&mut self.ui, pointer);
         latency::record(
             "input_processed",
@@ -213,6 +222,7 @@ impl Session<'_> {
 
         if let Some(activation) = input_result.activation {
             dispatch_action(
+                self.live,
                 self.options,
                 peer,
                 &mut self.file,
@@ -358,10 +368,7 @@ impl Session<'_> {
             .pressed_button
             .map(|button_id| format!("pressed button={button_id}"))
             .unwrap_or_else(|| "released".to_string());
-        match self
-            .frame_sender
-            .send_application(&self.ui, reported_viewport)
-        {
+        match self.frame_sender.feedback(&self.ui, reported_viewport) {
             Ok(ApplicationSend::Sent(sent)) => {
                 latency::record(
                     "feedback_frame_sent",
@@ -401,6 +408,7 @@ impl Session<'_> {
 }
 
 fn dispatch_action(
+    live: &LiveNowPlaying,
     options: &Options,
     peer: SocketAddr,
     file: &mut std::fs::File,
@@ -417,10 +425,27 @@ fn dispatch_action(
         ),
     );
     use crate::options::DeckProvider;
-    let dispatch = if !options.forward_url && options.provider != DeckProvider::Fake {
+    use paperspoon::deck::Target;
+    let revision = activation.intent.revision;
+    let dispatch = if revision != options.deck.revision() {
+        "stale"
+    } else if activation.intent.target == Target::Player {
+        activation
+            .intent
+            .media
+            .map_or("unavailable", |tap| live.widget(revision, tap))
+    } else if let Target::Page(id) = &activation.intent.target {
+        options.deck.navigate(revision, Some(id));
+        "page"
+    } else if let Target::Follow = &activation.intent.target {
+        options.deck.navigate(revision, None);
+        "follow"
+    } else if let Target::Task(id) = &activation.intent.target {
+        options.tasks.reserve(id, revision)
+    } else if !options.forward_url && options.provider != DeckProvider::Fake {
         "disabled"
     } else if options.provider != DeckProvider::Url {
-        options.deck.tap(activation.button_id)
+        options.deck.enqueue(activation.intent)
     } else {
         let invoke_started = latency::stamp();
         latency::record_at(

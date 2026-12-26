@@ -159,6 +159,7 @@ fn test_config(port: u16, width: u16, height: u16) -> WorkerConfig {
         reconnect_delay: Duration::from_millis(10),
         transport: v3::ClientMode::Legacy,
         transport_diagnostics: false,
+        pairing: None,
     }
 }
 

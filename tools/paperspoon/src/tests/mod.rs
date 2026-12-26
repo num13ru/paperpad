@@ -3,6 +3,26 @@ mod assets;
 mod commands;
 mod transport;
 
+#[test]
+fn task_catalog_must_exist_before_startup() {
+    assert!(
+        parse_options(&[
+            "paperspoon".into(),
+            "--task-catalog=/missing/catalog".into()
+        ])
+        .unwrap_err()
+        .contains("/missing/catalog")
+    );
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/deck-controls.toml");
+    let args = [
+        "paperspoon".into(),
+        format!("--deck={path}"),
+        "--deck-provider=fake".into(),
+        "--task-catalog=/missing/catalog".into(),
+    ];
+    assert!(parse_options(&args).is_ok());
+}
+
 use super::*;
 #[cfg(target_os = "macos")]
 use crate::dispatch::Operator;

@@ -50,6 +50,7 @@ impl PreviewApp {
     pub(super) fn new(options: &Options, network_proxy: EventLoopProxy<UserEvent>) -> Self {
         Self {
             network_config: WorkerConfig {
+                pairing: options.pairing.clone(),
                 transport: options.transport,
                 transport_diagnostics: options.transport_diagnostics,
                 ..WorkerConfig::new(

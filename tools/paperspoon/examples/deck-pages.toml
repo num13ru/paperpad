@@ -1,0 +1,49 @@
+version = 1
+default_page = "home"
+
+[grid]
+columns = 3
+rows = 2
+
+[[profiles]]
+bundle_id = "net.kovidgoyal.kitty"
+page = "dev"
+
+[[pages]]
+id = "home"
+
+[[pages.keys]]
+slot = 1
+kind = "app"
+bundle_id = "net.kovidgoyal.kitty"
+
+[[pages.keys]]
+slot = 2
+kind = "page"
+target = "dev"
+label = "Dev"
+
+[[pages.keys]]
+slot = 3
+kind = "follow"
+label = "Auto"
+
+[[pages]]
+id = "dev"
+
+[[pages.keys]]
+slot = 1
+kind = "task"
+id = "paper.build"
+label = "Build"
+
+[[pages.keys]]
+slot = 2
+kind = "page"
+target = "home"
+label = "Home"
+
+[[pages.keys]]
+slot = 3
+kind = "follow"
+label = "Auto"

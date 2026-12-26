@@ -94,8 +94,7 @@ pub fn connect_and_send_hello(
     write_timeout: Duration,
 ) -> Result<TcpStream, ConnectionError> {
     connect_session(
-        host,
-        port,
+        (host, port, None),
         viewport_width,
         viewport_height,
         connect_timeout,
@@ -106,8 +105,7 @@ pub fn connect_and_send_hello(
 }
 
 pub(crate) fn connect_session(
-    host: &str,
-    port: u16,
+    (host, port, pairing): (&str, u16, Option<&std::path::Path>),
     viewport_width: u16,
     viewport_height: u16,
     connect_timeout: Duration,
@@ -125,7 +123,19 @@ pub(crate) fn connect_session(
 
     let formats = V2PixelFormats::MONO1.with(V2PixelFormat::Gray8);
     let (address, stream) = connect_addresses(host, port, connect_timeout)?;
-    let mut stream = configure_stream(stream, write_timeout)?;
+    let prepare = |stream| {
+        let socket = match pairing {
+            None => stream,
+            Some(dir) => {
+                paper_pair::connect(stream, dir).map_err(|error| ConnectionError::Configure {
+                    operation: "authenticate PaperSpoon TLS",
+                    source: io::Error::other(error),
+                })?
+            }
+        };
+        configure_stream(socket, write_timeout)
+    };
+    let mut stream = prepare(stream)?;
     if mode == v3::ClientMode::Legacy {
         let encoded = V2Hello::with_pixel_formats(viewport_width, viewport_height, formats)
             .encode_message()
@@ -158,7 +168,7 @@ pub(crate) fn connect_session(
                         source,
                     }
                 })?;
-            configure_stream(stream, write_timeout)
+            prepare(stream)
         },
     )
 }

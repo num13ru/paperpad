@@ -1,5 +1,5 @@
 use paperspoon::{
-    deck::{Snapshot, Status, WhenActive},
+    deck::{Audio, MUTE, Snapshot, Status, WhenActive},
     operator_log,
 };
 use std::{
@@ -9,12 +9,14 @@ use std::{
 
 #[derive(Debug)]
 pub(super) struct Command {
+    pub audio: Option<(String, bool)>,
     pub id: u64,
     pub target: String,
     pub op: &'static str,
 }
 
 struct Pending {
+    audio: Option<Audio>,
     target: String,
     goal: Option<Status>,
     until: Instant,
@@ -28,6 +30,36 @@ pub(super) struct Requests {
 }
 
 impl Requests {
+    pub fn mute(&mut self, s: &mut Snapshot, observed: Audio, now: Instant) -> Option<Command> {
+        if self.pending.len() >= 32 || s.audio != observed || s.busy.contains(MUTE) {
+            return None;
+        }
+        let Audio::Known { uid, muted } = observed else {
+            return None;
+        };
+        self.next += 1;
+        s.busy.insert(MUTE.into());
+        s.failed.remove(MUTE);
+        self.pending.insert(
+            self.next,
+            Pending {
+                audio: Some(Audio::Known {
+                    uid: uid.clone(),
+                    muted: !muted,
+                }),
+                target: MUTE.into(),
+                goal: None,
+                until: now + self.timeout,
+                inspecting: false,
+            },
+        );
+        Some(Command {
+            id: self.next,
+            target: MUTE.into(),
+            op: "set_mute",
+            audio: Some((uid, !muted)),
+        })
+    }
     pub fn new(timeout: Duration) -> Self {
         Self {
             next: 0,
@@ -75,6 +107,7 @@ impl Requests {
         self.pending.insert(
             self.next,
             Pending {
+                audio: None,
                 target: target.into(),
                 goal,
                 until: now + self.timeout,
@@ -82,6 +115,7 @@ impl Requests {
             },
         );
         Some(Command {
+            audio: None,
             id: self.next,
             target: target.into(),
             op,
@@ -93,10 +127,10 @@ impl Requests {
             return;
         };
         operator_log::info!("Deck result {id} accepted={accepted} {reason}");
-        if accepted && request.goal.is_some() {
+        if accepted && (request.goal.is_some() || request.audio.is_some()) {
             return;
         }
-        if request.goal.is_some() {
+        if request.goal.is_some() || request.audio.is_some() {
             snapshot.busy.remove(&request.target);
             snapshot.failed.insert(request.target.clone());
         }
@@ -105,6 +139,13 @@ impl Requests {
 
     pub fn reconcile(&mut self, snapshot: &mut Snapshot) {
         self.pending.retain(|_, req| {
+            if let Some(expected)=&req.audio{
+                if expected==&snapshot.audio || !matches!((expected,&snapshot.audio),(Audio::Known{uid:a,..},Audio::Known{uid:b,..}) if a==b){
+                    snapshot.busy.remove(MUTE);
+                    return false
+                }
+                return true
+            }
             let reached = req.goal.is_some() && snapshot.apps.get(&req.target) == req.goal.as_ref();
             if reached {
                 snapshot.busy.remove(&req.target);
@@ -119,7 +160,7 @@ impl Requests {
             if now < req.until {
                 return true;
             }
-            if req.goal.is_some() {
+            if req.goal.is_some() || req.audio.is_some() {
                 if !req.inspecting {
                     req.inspecting = true;
                     req.until = now + Duration::from_secs(1);
@@ -139,6 +180,32 @@ impl Requests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mute_is_observed_and_scoped_to_output() {
+        let mut r = Requests::new(Duration::from_secs(5));
+        let audio = |uid: &str, muted| Audio::Known {
+            uid: uid.into(),
+            muted,
+        };
+        let mut s = Snapshot {
+            audio: audio("one", false),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let cmd = r.mute(&mut s, audio("one", false), now).unwrap();
+        r.result(&mut s, cmd.id, true, "");
+        assert_eq!(s.audio, audio("one", false));
+        assert!(r.mute(&mut s, audio("one", false), now).is_none());
+        s.audio = audio("two", false);
+        r.reconcile(&mut s);
+        assert!(s.busy.is_empty());
+        assert!(r.mute(&mut s, audio("one", false), now).is_none());
+        let cmd = r.mute(&mut s, audio("two", false), now).unwrap();
+        s.audio = audio("two", true);
+        r.reconcile(&mut s);
+        r.result(&mut s, cmd.id, false, "late");
+        assert!(s.busy.is_empty() && s.failed.is_empty());
+    }
     #[test]
     fn unavailable_apps_never_generate_commands() {
         let mut requests = Requests::new(Duration::from_secs(5));

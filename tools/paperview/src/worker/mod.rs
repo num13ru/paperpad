@@ -22,6 +22,7 @@ const POINTER_QUEUE_CAPACITY: usize = 8;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkerConfig {
+    pub pairing: Option<std::path::PathBuf>,
     pub host: String,
     pub port: u16,
     pub viewport_width: u16,
@@ -47,6 +48,7 @@ impl WorkerConfig {
             reconnect_delay: DEFAULT_RECONNECT_DELAY,
             transport: v3::ClientMode::default(),
             transport_diagnostics: false,
+            pairing: None,
         }
     }
 

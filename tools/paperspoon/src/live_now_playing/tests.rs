@@ -5,6 +5,53 @@ use paper_protocol::V2PixelFormats;
 use paperspoon::now_playing_provider::RepeatMode;
 use std::net::{TcpListener, TcpStream};
 
+#[test]
+fn embedded_clock_and_controls() {
+    let (mut state, mut fake, now) = connected();
+    state.set_target(None);
+    let mut display = embedded::Projection::default();
+    let initial = display.sample(&state, now).unwrap();
+    assert!(
+        display
+            .sample(&state, now + Duration::from_millis(999))
+            .is_none()
+    );
+    assert!(
+        display
+            .sample(&state, now + Duration::from_secs(1))
+            .is_some()
+    );
+    let mut tap = paperspoon::deck::MediaTap {
+        track: initial.track.unwrap(),
+        seek: Some(0),
+    };
+    assert_eq!(
+        state.embedded_command(&tap),
+        Some(PlaybackCommand::Seek(0.0))
+    );
+    tap.seek = Some(u16::MAX);
+    assert_eq!(
+        state.embedded_command(&tap),
+        state
+            .playback
+            .track()
+            .unwrap()
+            .duration()
+            .map(PlaybackCommand::Seek)
+    );
+    fake.change(FakeChange::Next, now);
+    state.set_playback(fake.sample_at(now).unwrap(), now);
+    assert!(state.embedded_command(&tap).is_none());
+    fake.change(FakeChange::Pause, now);
+    state.set_playback(fake.sample_at(now).unwrap(), now);
+    assert!(display.sample(&state, now).is_some());
+    assert!(
+        display
+            .sample(&state, now + Duration::from_secs(60))
+            .is_none()
+    );
+}
+
 fn connected() -> (State, FakeMusic, Instant) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();

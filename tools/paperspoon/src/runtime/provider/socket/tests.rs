@@ -24,6 +24,13 @@ fn socket_lifecycle_preserves_foreign_files_and_rejects_non_private_paths() {
     drop(server);
     assert!(!path.exists());
     drop(UnixListener::bind(&path).unwrap());
+    // A concurrent fork can retain a copy until exec on macOS. Establish
+    // that the fixture really is stale before testing stale-path recovery.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while UnixStream::connect(&path).is_ok() {
+        assert!(Instant::now() < deadline, "test listener still open");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let server = Server::bind(&dir).unwrap();
     fs::remove_file(&path).unwrap();
     fs::write(&path, "keep").unwrap();

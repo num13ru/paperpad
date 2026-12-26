@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+paper-pair = { path = "../../crates/paper-pair" }
 paper-protocol = { path = "../../crates/paper-protocol", features = ["compression"] }
 png = "=0.18.1"
 softbuffer = "=0.4.8"

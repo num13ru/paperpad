@@ -32,8 +32,26 @@ local function metadata(id, cache)
     return result
 end
 
-local function dispatch(actions, request, states)
+local MUTE = "audio.output_muted"
+
+local function output()
+    local device = hs.audiodevice.defaultOutputDevice()
+    if not device then return {state="unknown"} end
+    local muted = device:outputMuted()
+    if muted == nil then return {state="unsupported"}, device end
+    return {state="known", uid=device:uid(), muted=muted}, device
+end
+
+local function dispatch(actions, request, states, audio)
     local id = request.target
+    if audio and request.op == "set_mute" and id == MUTE then
+        local current, device = output()
+        if current.state ~= "known" or current.uid ~= request.uid or
+            type(request.desired) ~= "boolean" or current.muted == request.desired then
+            return false, "output or mute state changed"
+        end
+        return device:setOutputMuted(request.desired), "output mute"
+    end
     if request.op == "activate" or request.op == "hide" then
         if not states[id] then return false, "not subscribed" end
         if observe(id) == "missing" then return false, "application not installed" end
@@ -65,8 +83,19 @@ function M.start(actions, path)
     local client, watcher, timer, debounce, generation, last
     local ids, states, seq = {}, {}, 0
     local stopped = false
+    local audio, watched, ownsGlobal, previous
+
+    local function unwatch()
+        if watched then watched:watcherStop(); watched = nil end
+    end
 
     local function reset()
+        unwatch()
+        if ownsGlobal then
+            hs.audiodevice.watcher.stop()
+            hs.audiodevice.watcher.setCallback(nil)
+        end
+        ownsGlobal, audio, previous = nil, nil, nil
         generation = nil
         if watcher then watcher:stop(); watcher = nil end
         if debounce then debounce:stop(); debounce = nil end
@@ -80,7 +109,27 @@ function M.start(actions, path)
         client:write(hs.json.encode(msg) .. "\n")
     end
 
+    local function sample(force)
+        if not audio then return end
+        local value, device = output()
+        if watched and (not device or device:uid() ~= watched:uid()) then unwatch() end
+        if device and not watched and not device:watcherIsRunning() then
+            watched = device
+            device:watcherCallback(function()
+                if watched == device then sample(false) end
+            end):watcherStart()
+        end
+        if previous and (force or value.state ~= previous.state or
+            value.uid ~= previous.uid or value.muted ~= previous.muted) then
+            seq = seq + 1
+            send({type="toggle.state", seq=seq, audio=value})
+        end
+        previous = value
+        return value
+    end
+
     local function reconcile(force)
+        sample(force == MUTE)
         -- Recheck every subscribed bundle, including remaining instances after termination.
         for _, id in ipairs(ids) do
             local status = observe(id)
@@ -98,6 +147,15 @@ function M.start(actions, path)
         if m.type == "subscribe" then
             assert(not generation)
             generation, ids, states, seq = m.generation, m.bundle_ids, {}, 1
+            for _, cap in ipairs(m.capabilities or {}) do
+                if cap == MUTE then audio = true end
+            end
+            -- Never replace an active global callback. Heartbeats also sample the output.
+            if audio and not hs.audiodevice.watcher.isRunning() then
+                ownsGlobal = true
+                hs.audiodevice.watcher.setCallback(function() sample(false) end)
+                hs.audiodevice.watcher.start()
+            end
             watcher = hs.application.watcher.new(function()
                 if debounce then debounce:stop() end
                 debounce = hs.timer.doAfter(0.08, reconcile)
@@ -112,11 +170,12 @@ function M.start(actions, path)
             end
             -- hs.json encodes an empty Lua table as an array.
             send({type="snapshot", seq=seq, apps=next(states) and states or nil,
+                capabilities=audio and {MUTE} or nil, audio=sample(false),
                 metadata=next(details) and details or nil})
         elseif generation and m.generation == generation and m.type == "inspect" then
             reconcile(m.target)
         elseif generation and m.generation == generation and m.type == "command" then
-            local ok, accepted, reason = pcall(dispatch, actions, m, states)
+            local ok, accepted, reason = pcall(dispatch, actions, m, states, audio)
             send({type="result", request_id=m.request_id, accepted=ok and accepted or false,
                 reason=ok and (reason or "") or tostring(accepted)})
             reconcile()
@@ -129,7 +188,7 @@ function M.start(actions, path)
         if stopped then return end
         local now = hs.timer.secondsSinceEpoch()
         if client and client:connected() and now - last < 8 then
-            if generation then send({type="heartbeat"}) end
+            if generation then sample(false); send({type="heartbeat"}) end
             return
         end
         reset()

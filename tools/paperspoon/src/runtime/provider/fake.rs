@@ -1,11 +1,12 @@
 use paperspoon::{
-    deck::{Snapshot, Status},
+    deck::{Audio, Snapshot, Status},
     operator_log,
 };
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 pub(super) struct Fake {
+    pub lose_ack: bool,
     delayed: Vec<(Instant, String, Status)>,
     ids: Vec<String>,
     selected: usize,
@@ -17,6 +18,13 @@ pub(super) struct Fake {
 impl Fake {
     pub fn apply(&mut self, command: &super::commands::Command) {
         if self.refuse {
+            return;
+        }
+        if let Some((uid, desired)) = &command.audio {
+            self.snapshot.audio = Audio::Known {
+                uid: uid.clone(),
+                muted: *desired,
+            };
             return;
         }
         let status = match command.op {
@@ -43,12 +51,31 @@ impl Fake {
         });
         count != self.delayed.len()
     }
+    pub fn resubscribe(&mut self, ids: BTreeSet<String>) {
+        self.ids = ids.into_iter().collect();
+        self.selected = 0;
+        self.snapshot.apps.retain(|id, _| self.ids.contains(id));
+        for id in &self.ids {
+            self.snapshot
+                .apps
+                .entry(id.clone())
+                .or_insert(Status::Stopped);
+        }
+        self.delayed.clear();
+    }
     pub fn new(ids: BTreeSet<String>) -> Self {
-        let mut snapshot = Snapshot::default();
+        let mut snapshot = Snapshot {
+            audio: Audio::Known {
+                uid: "speakers".into(),
+                muted: false,
+            },
+            ..Default::default()
+        };
         for id in &ids {
             snapshot.observe(id, Status::Stopped)
         }
         Self {
+            lose_ack: false,
             delayed: Vec::new(),
             ids: ids.into_iter().collect(),
             selected: 0,
@@ -59,6 +86,33 @@ impl Fake {
     }
 
     pub fn control(&mut self, key: u8) {
+        match key {
+            9 => {
+                if let Audio::Known { muted, .. } = &mut self.snapshot.audio {
+                    *muted = !*muted
+                }
+                return;
+            }
+            10 => {
+                self.snapshot.audio = Audio::Unsupported;
+                return;
+            }
+            11 => {
+                let speakers =
+                    matches!(&self.snapshot.audio,Audio::Known{uid,..} if uid=="speakers");
+                self.snapshot.audio = Audio::Known {
+                    uid: if speakers { "headphones" } else { "speakers" }.into(),
+                    muted: false,
+                };
+                return;
+            }
+            12 => {
+                self.lose_ack = !self.lose_ack;
+                operator_log::info!("Deck lost replies: {}", self.lose_ack);
+                return;
+            }
+            _ => {}
+        }
         if key == 7 {
             self.online = !self.online;
             return;

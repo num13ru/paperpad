@@ -24,6 +24,23 @@ if (( ${#standard_libraries[@]} == 0 )); then
 fi
 
 # Cargo reports the actual executable path, including custom target directories.
+# ring uses freestanding C and ARM assembly. Keep cross flags off host tools.
+if [[ -z "${CC_armv7_unknown_linux_musleabihf:-}" ]]; then
+    if command -v arm-linux-gnueabihf-gcc >/dev/null; then
+        export CC_armv7_unknown_linux_musleabihf=arm-linux-gnueabihf-gcc
+        export AR_armv7_unknown_linux_musleabihf=arm-linux-gnueabihf-ar
+    else
+        command -v llvm-ar >/dev/null
+        clang_path=$(command -v clang)
+        # The Nix wrapper injects macOS-only compiler options.
+        original="$(dirname "$clang_path")/../nix-support/orig-cc"
+        if [[ -f "$original" ]]; then clang_path="$(cat "$original")/bin/clang"; fi
+        export CC_armv7_unknown_linux_musleabihf="$clang_path"
+        export AR_armv7_unknown_linux_musleabihf=llvm-ar
+        export CFLAGS_armv7_unknown_linux_musleabihf="--target=$TARGET -ffreestanding"
+    fi
+fi
+
 cargo_output=$(cargo build --locked --release --target "$TARGET" --package "$BIN_NAME" --bin "$BIN_NAME" \
     --message-format=json-render-diagnostics)
 built_bin=$(jq --exit-status --raw-output --slurp --arg name "$BIN_NAME" '
