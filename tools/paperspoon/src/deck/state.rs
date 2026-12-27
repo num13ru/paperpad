@@ -65,8 +65,18 @@ pub enum Audio {
     Unsupported,
     Known {
         uid: String,
-        muted: bool,
+        muted: Option<bool>,
+        volume: Option<u8>,
     },
+}
+
+impl Audio {
+    pub fn volume(&self) -> Option<u8> {
+        match self {
+            Self::Known { volume, .. } => volume.filter(|v| *v <= 100),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -101,6 +111,7 @@ pub struct MediaTap {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Intent {
+    pub volume: Option<u8>,
     pub media: Option<MediaTap>,
     pub target: Target,
     pub generation: u64,
@@ -275,9 +286,13 @@ impl View {
             ),
             Target::Mute => {
                 let mark = match snapshot.audio {
-                    Audio::Known { muted: true, .. } => "[x] Muted",
-                    Audio::Known { muted: false, .. } => "[ ] Sound",
-                    Audio::Unsupported => "N/A",
+                    Audio::Known {
+                        muted: Some(true), ..
+                    } => "[x] Muted",
+                    Audio::Known {
+                        muted: Some(false), ..
+                    } => "[ ] Sound",
+                    Audio::Unsupported | Audio::Known { muted: None, .. } => "N/A",
                     Audio::Unknown => "?",
                 };
                 let suffix = if snapshot.busy.contains(MUTE) {
@@ -295,10 +310,12 @@ impl View {
     pub fn capture(&self, slot: u8) -> Option<Intent> {
         let target = self.page.target(slot)?.clone();
         let state = self;
-        let audio = if target == Target::Mute {
-            if state.snapshot.busy.contains(MUTE)
-                || !matches!(state.snapshot.audio, Audio::Known { .. })
-            {
+        let audio = if matches!(target, Target::Mute | Target::Volume(_)) {
+            let available = match target {
+                Target::Mute => matches!(state.snapshot.audio, Audio::Known { muted: Some(_), .. }),
+                _ => state.snapshot.audio.volume().is_some(),
+            };
+            if state.snapshot.busy.contains(target.id()) || !available {
                 return None;
             }
             state.snapshot.audio.clone()
@@ -310,6 +327,7 @@ impl View {
             Target::Page(_) | Target::Follow | Target::Task(_) | Target::Player
         );
         Some(Intent {
+            volume: None,
             media: None,
             target,
             generation: if local { 0 } else { state.generation },

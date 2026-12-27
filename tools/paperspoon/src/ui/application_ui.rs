@@ -34,6 +34,7 @@ pub struct TextRun<'a> {
 /// One host-owned application button. Exit is intentionally not represented.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ButtonLayout<'a> {
+    pub slider: Option<super::volume::Slider>,
     pub player: Option<PlayerLayout<'a>>,
     pub detail: Option<String>,
     pub app: Option<crate::deck::AppDisplay>,
@@ -128,7 +129,10 @@ impl ApplicationUi {
     }
     pub(crate) fn at(&self, id: u8, x: u16, y: u16, release: bool) -> Option<crate::deck::Intent> {
         let mut intent = self.capture(id)?;
-        if intent.target == crate::deck::Target::Player {
+        if matches!(
+            intent.target,
+            crate::deck::Target::Player | crate::deck::Target::Volume(_)
+        ) {
             let bounds = self
                 .geometry
                 .borrow()
@@ -136,6 +140,11 @@ impl ApplicationUi {
                 .iter()
                 .find(|(slot, _)| *slot == id)?
                 .1;
+            if let crate::deck::Target::Volume(axis) = intent.target {
+                let slider = super::volume::Slider::new(bounds, axis, &self.view.snapshot);
+                intent.volume = Some(slider.hit(x, y, release)?);
+                return Some(intent);
+            }
             let layout = PlayerLayout::new(bounds, &self.view.panel);
             let media = layout.hit(x, y, release)?;
             if !self.deck.view().panel.accepts(&media) {
@@ -242,6 +251,12 @@ impl ApplicationUi {
                 .cells
                 .iter()
                 .map(|&(id, bounds)| ButtonLayout {
+                    slider: match self.view.page.target(id) {
+                        Some(crate::deck::Target::Volume(axis)) => {
+                            Some(super::volume::Slider::new(bounds, *axis, snapshot))
+                        }
+                        _ => None,
+                    },
                     player: (self.view.page.target(id) == Some(&crate::deck::Target::Player)).then(
                         || {
                             PlayerLayout::new(bounds, &self.view.panel).with_feedback(

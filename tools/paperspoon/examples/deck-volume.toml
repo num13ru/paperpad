@@ -1,0 +1,26 @@
+version = 1
+
+[grid]
+columns = 3
+rows = 2
+
+[[keys]]
+slot = 1
+kind = "widget"
+id = "audio.output_volume"
+col_span = 2
+row_span = 1
+
+[[keys]]
+slot = 3
+kind = "widget"
+id = "audio.output_volume"
+col_span = 1
+row_span = 2
+
+[[keys]]
+slot = 4
+kind = "widget"
+id = "audio.output_volume"
+col_span = 1
+row_span = 1

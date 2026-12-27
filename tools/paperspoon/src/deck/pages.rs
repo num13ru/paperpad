@@ -168,11 +168,12 @@ impl Book {
                 Target::App(id, _) => {
                     bundles.insert(id.clone());
                 }
-                Target::Mute => audio = true,
+                Target::Mute | Target::Volume(_) => audio = true,
                 _ => {}
             }
         }
         Subscription {
+            volume: self.targets().any(|t| matches!(t, Target::Volume(_))),
             bundles,
             audio,
             foreground: !self.profiles.is_empty(),
@@ -209,6 +210,7 @@ impl Book {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Subscription {
+    pub volume: bool,
     pub bundles: BTreeSet<String>,
     pub audio: bool,
     pub foreground: bool,

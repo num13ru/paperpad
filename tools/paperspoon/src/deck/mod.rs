@@ -9,6 +9,16 @@ use std::sync::Arc;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_rejects_unspecified_shapes() {
+        for (cols, rows) in [(2, 2), (3, 1), (1, 3)] {
+            let config = format!(
+                "version=1\ngrid={{columns=3,rows=3}}\nkeys=[{{kind='widget',id='audio.output_volume',slot=1,col_span={cols},row_span={rows}}}]"
+            );
+            assert!(Deck::parse(&config).is_err());
+        }
+    }
     #[test]
     fn spans() {
         Deck::parse(include_str!("../../examples/deck-workspace.toml")).unwrap();
@@ -261,9 +271,17 @@ pub enum WhenActive {
 }
 
 pub const MUTE: &str = "audio.output_muted";
+pub const VOLUME: &str = "audio.output_volume";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    Horizontal,
+    Vertical,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
+    Volume(Axis),
     Player,
     Page(String),
     Follow,
@@ -281,6 +299,7 @@ impl Target {
             Self::Follow => "follow",
             Self::App(id, _) | Self::Action(id) | Self::Task(id) => id,
             Self::Mute => MUTE,
+            Self::Volume(_) => VOLUME,
         }
     }
 }
@@ -419,14 +438,21 @@ impl PageConfig {
         {
             let (slot, button) = match key {
                 Key::Widget { slot, id } => {
-                    if id != "now_playing" {
-                        return Err(format!("unsupported widget at slot {slot}"));
-                    }
+                    let (target, label) = match (id.as_str(), col_span, row_span) {
+                        ("now_playing", _, _) => (Target::Player, "Now Playing"),
+                        (VOLUME, 1, 1) => (Target::Mute, "Mute"),
+                        (VOLUME, 2, 1) => (Target::Volume(Axis::Horizontal), "Volume"),
+                        (VOLUME, 1, 2) => (Target::Volume(Axis::Vertical), "Volume"),
+                        (VOLUME, _, _) => {
+                            return Err(format!("volume at slot {slot} requires 1x1, 2x1 or 1x2"));
+                        }
+                        _ => return Err(format!("unsupported widget at slot {slot}")),
+                    };
                     (
                         slot,
                         Button {
-                            target: Target::Player,
-                            label: "Now Playing".into(),
+                            target,
+                            label: label.into(),
                             icon: None,
                             automatic_label: false,
                         },
