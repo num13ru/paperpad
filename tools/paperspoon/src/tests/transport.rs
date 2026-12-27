@@ -66,7 +66,7 @@ fn v3_sender_falls_back_to_raw_without_losing_compression_for_next_frame() {
     ] {
         let frame = Arc::new(Gray8Frame::new(64, 64, pixels).unwrap());
         let sent = sender
-            .send_now_playing_frame(Arc::clone(&frame), target.clone())
+            .send_jpeg_frame(Arc::clone(&frame), target.clone())
             .unwrap()
             .unwrap()
             .sent;
@@ -118,7 +118,7 @@ fn v3_connection_change_during_encoding_discards_the_pending_frame() {
                 .unwrap();
             encode_v2_frame(id, stale.as_ref()).map_err(|error| error.to_string())
         },
-        Some(AuthoritativeFrame::NowPlaying(Arc::clone(&stale))),
+        Some(AuthoritativeFrame::Jpeg(Arc::clone(&stale))),
     );
     assert_eq!(
         result.unwrap_err(),
@@ -132,7 +132,7 @@ fn v3_connection_change_during_encoding_discards_the_pending_frame() {
     let fresh = Arc::new(Gray8Frame::new(64, 64, vec![176; 4096]).unwrap());
     let target = current.frame_target(PixelFormat::Gray8).unwrap();
     let sent = sender
-        .send_now_playing_frame(Arc::clone(&fresh), target)
+        .send_jpeg_frame(Arc::clone(&fresh), target)
         .unwrap()
         .unwrap();
     let mut header = [0; v3::HEADER_LEN];
@@ -196,7 +196,7 @@ fn v3_disconnect_during_a_partial_write_retires_the_connection() {
     let frame = Arc::new(Gray8Frame::new(WIDTH, HEIGHT, vec![42; pixel_count]).unwrap());
 
     let result = std::thread::scope(|scope| {
-        let sending = scope.spawn(|| sender.send_now_playing_frame(frame, target));
+        let sending = scope.spawn(|| sender.send_jpeg_frame(frame, target));
         let mut header = [0; v3::HEADER_LEN];
         peer.read_exact(&mut header).unwrap();
         let header = v3::Header::decode(header).unwrap();

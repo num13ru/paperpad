@@ -187,13 +187,18 @@ fn snapshot_restore_round_trip_and_rejects_wrong_length() {
     let snapshot = mapping.snapshot_visible().unwrap();
 
     mapping.write_at(0, &[8, 7, 6, 5, 4, 3, 2, 1]).unwrap();
-    assert!(mapping.restore_visible(&snapshot[..7]).is_err());
+    assert!(mapping.restore_visible(&snapshot[..7], 0).is_err());
     assert_eq!(
         mapping.snapshot_visible().unwrap(),
         [8, 7, 6, 5, 4, 3, 2, 1]
     );
 
-    mapping.restore_visible(&snapshot).unwrap();
+    assert_eq!(mapping.restore_visible(&snapshot, 1).unwrap(), 4);
+    assert_eq!(
+        mapping.snapshot_visible().unwrap(),
+        [8, 7, 6, 5, 5, 6, 7, 8]
+    );
+    mapping.restore_visible(&snapshot, 0).unwrap();
     assert_eq!(mapping.snapshot_visible().unwrap(), snapshot);
 }
 

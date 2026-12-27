@@ -32,75 +32,98 @@ impl MediaProvider for AppleMusic {
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
-        let seek_ms;
-        let args = match command {
-            PlaybackCommand::RevealTrack => vec!["reveal", track_id],
-            PlaybackCommand::Previous => vec!["previous", track_id],
-            PlaybackCommand::PlayPause => vec!["playpause", track_id],
-            PlaybackCommand::Next => vec!["next", track_id],
-            PlaybackCommand::ToggleShuffle => vec!["shuffle", track_id],
-            PlaybackCommand::CycleRepeat => vec!["repeat", track_id],
-            PlaybackCommand::Seek(position) if position.is_finite() && position >= 0.0 => {
-                seek_ms = ((position * 1000.0).round() as u64).to_string();
-                vec!["seek", track_id, &seek_ms]
-            }
-            PlaybackCommand::Seek(_) => return Err("invalid seek position".into()),
-        };
-        let response = run_script(&args, temp.path(), cancel)?;
-        check_response(command, &response)
+        send_command(track_id, command, |args| {
+            run_script(args, temp.path(), cancel)
+        })
     }
 
-    fn artwork(
-        &mut self,
-        track_id: &str,
-        cancel: &AtomicBool,
-    ) -> Result<Option<GrayImage>, String> {
-        let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
-        let path = temp.path().join("artwork");
-        let path_text = path.to_str().ok_or("non-UTF-8 artwork path")?;
-        let response = run_script(&["artwork", track_id, path_text], temp.path(), cancel)?;
-        match response.as_str() {
-            "missing" => return Ok(None),
-            "ok" => {}
-            _ => return Err(format!("Music artwork unavailable: {response}")),
-        }
-        if fs::metadata(&path)
-            .map_err(|error| error.to_string())?
-            .len()
-            > MAX_ARTWORK_BYTES
-        {
-            return Err("Music artwork exceeds the encoded size limit".into());
-        }
-        let mut reader = ImageReader::open(path)
-            .and_then(ImageReader::with_guessed_format)
-            .map_err(|error| format!("opening Music artwork: {error}"))?;
-        if !matches!(
-            reader.format(),
-            Some(image::ImageFormat::Jpeg | image::ImageFormat::Png)
-        ) {
-            return Err("Music artwork format is neither JPEG nor PNG".into());
-        }
-        let mut limits = Limits::default();
-        limits.max_image_width = Some(4096);
-        limits.max_image_height = Some(4096);
-        limits.max_alloc = Some(64 * 1024 * 1024);
-        reader.limits(limits);
-        let artwork = reader
-            .decode()
-            .map_err(|error| format!("decoding Music artwork: {error}"))?;
-        let artwork = if artwork.width().max(artwork.height()) > 768 {
-            artwork.resize(768, 768, FilterType::Triangle)
-        } else {
-            artwork
-        };
-        Ok(Some(artwork.into_luma8()))
+    fn artwork_loader(&self) -> super::ArtworkLoader {
+        load_artwork
     }
+}
+
+fn send_command(
+    track_id: &str,
+    command: PlaybackCommand,
+    run: impl FnOnce(&[&str]) -> Result<String, String>,
+) -> Result<(), String> {
+    let seek_ms;
+    let args = match command {
+        PlaybackCommand::OpenMusic => vec!["open", track_id],
+        PlaybackCommand::Previous => vec!["previous", track_id],
+        PlaybackCommand::PlayPause(was) => vec![
+            "playpause",
+            track_id,
+            if was { "playing" } else { "paused" },
+        ],
+        PlaybackCommand::Next => vec!["next", track_id],
+        PlaybackCommand::ToggleShuffle(was) => {
+            vec!["shuffle", track_id, if was { "on" } else { "off" }]
+        }
+        PlaybackCommand::CycleRepeat(was) => vec![
+            "repeat",
+            track_id,
+            match was {
+                RepeatMode::Off => "off",
+                RepeatMode::All => "all",
+                RepeatMode::One => "one",
+            },
+        ],
+        PlaybackCommand::Seek(position) if position.is_finite() && position >= 0.0 => {
+            seek_ms = ((position * 1000.0).round() as u64).to_string();
+            vec!["seek", track_id, &seek_ms]
+        }
+        PlaybackCommand::Seek(_) => return Err("invalid seek position".into()),
+    };
+    let response = run(&args)?;
+    check_response(command, &response)
+}
+fn load_artwork(track_id: &str, cancel: &AtomicBool) -> Result<Option<GrayImage>, String> {
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let path = temp.path().join("artwork");
+    let path_text = path.to_str().ok_or("non-UTF-8 artwork path")?;
+    let response = run_script(&["artwork", track_id, path_text], temp.path(), cancel)?;
+    match response.as_str() {
+        "missing" => return Ok(None),
+        "ok" => {}
+        _ => return Err(format!("Music artwork unavailable: {response}")),
+    }
+    if fs::metadata(&path)
+        .map_err(|error| error.to_string())?
+        .len()
+        > MAX_ARTWORK_BYTES
+    {
+        return Err("Music artwork exceeds the encoded size limit".into());
+    }
+    let mut reader = ImageReader::open(path)
+        .and_then(ImageReader::with_guessed_format)
+        .map_err(|error| format!("opening Music artwork: {error}"))?;
+    if !matches!(
+        reader.format(),
+        Some(image::ImageFormat::Jpeg | image::ImageFormat::Png)
+    ) {
+        return Err("Music artwork format is neither JPEG nor PNG".into());
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let artwork = reader
+        .decode()
+        .map_err(|error| format!("decoding Music artwork: {error}"))?;
+    let artwork = if artwork.width().max(artwork.height()) > 768 {
+        artwork.resize(768, 768, FilterType::Triangle)
+    } else {
+        artwork
+    };
+    Ok(Some(artwork.into_luma8()))
 }
 
 fn check_response(command: PlaybackCommand, response: &str) -> Result<(), String> {
     match response {
         "ok" => Ok(()),
-        "revealed" if command == PlaybackCommand::RevealTrack => Ok(()),
+        "revealed" if command == PlaybackCommand::OpenMusic => Ok(()),
         _ => Err(format!("Music command rejected: {response}")),
     }
 }
@@ -235,6 +258,27 @@ fn playback_state(state: &str, track: Track) -> Result<Playback, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn activation_is_one_request_even_when_reveal_is_unavailable_or_launch_fails() {
+        let mut requests = vec![];
+        for (track, response) in [
+            ("", Err("activation failed".to_owned())),
+            ("", Ok("ok".into())),
+            ("pid:1", Ok("ok".into())),
+            ("pid:1", Ok("revealed".into())),
+        ] {
+            let success = response.is_ok();
+            let count = requests.len();
+            let result = send_command(track, PlaybackCommand::OpenMusic, |args| {
+                requests.push(args.join(" "));
+                response
+            });
+            assert_eq!(result.is_ok(), success);
+            assert_eq!(requests.len(), count + 1);
+            assert_eq!(requests[count], format!("open {track}"));
+        }
+    }
 
     #[test]
     fn accepts_optional_metadata_and_localized_numbers() {

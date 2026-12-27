@@ -1,0 +1,70 @@
+version = 1
+default_page = "wide"
+
+[grid]
+columns = 4
+rows = 4
+
+[[pages]]
+id = "wide"
+
+[[pages.keys]]
+slot = 1
+kind = "widget"
+id = "now_playing"
+col_span = 4
+row_span = 2
+
+[[pages.keys]]
+slot = 9
+kind = "page"
+target = "music"
+label = "Music"
+
+[[pages.keys]]
+slot = 10
+kind = "page"
+target = "small"
+label = "Small"
+
+[[pages.keys]]
+slot = 11
+kind = "toggle"
+id = "audio.output_muted"
+label = "Mute"
+
+[[pages]]
+id = "music"
+
+[[pages.keys]]
+slot = 1
+kind = "widget"
+id = "now_playing"
+col_span = 4
+row_span = 3
+
+[[pages.keys]]
+slot = 13
+kind = "page"
+target = "wide"
+label = "Back"
+
+[[pages.keys]]
+slot = 14
+kind = "page"
+target = "small"
+label = "Small"
+
+[[pages]]
+id = "small"
+
+[[pages.keys]]
+slot = 1
+kind = "widget"
+id = "now_playing"
+
+[[pages.keys]]
+slot = 2
+kind = "page"
+target = "wide"
+label = "Back"

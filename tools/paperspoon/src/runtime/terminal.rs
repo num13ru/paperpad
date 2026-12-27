@@ -427,6 +427,7 @@ pub(crate) fn run(opts: Options) -> io::Result<()> {
     let fake_provider_enabled = opts.live_provider == ProviderKind::Fake;
     let provider = match opts.live_provider {
         ProviderKind::Fake => "Fake",
+        ProviderKind::AppleMusic if !opts.media_enabled() => "Music unavailable",
         ProviderKind::AppleMusic => "Apple Music",
     };
     let header = format!(

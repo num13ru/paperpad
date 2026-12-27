@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::now_playing_provider::FakeChange;
-use crate::operator::{DiagnosticFrame, DiagnosticPattern, LiveCommand, OperatorCommand};
+use crate::operator::{DiagnosticFrame, DiagnosticPattern, OperatorCommand, ProviderCommand};
 
 use super::{Effect, TuiApp, TuiKey};
 
@@ -132,8 +132,8 @@ impl TuiApp {
             )));
         };
         self.editor = None;
-        Some(Effect::Command(OperatorCommand::LiveNowPlaying(
-            LiveCommand::Fake(FakeChange::Seek(seconds)),
+        Some(Effect::Command(OperatorCommand::Provider(
+            ProviderCommand::Fake(FakeChange::Seek(seconds)),
         )))
     }
 }

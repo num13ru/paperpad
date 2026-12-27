@@ -24,7 +24,7 @@ pub(crate) struct Options {
     pub(crate) port: u16,
     pub(crate) log_path: String,
     pub(crate) latency_log_path: String,
-    /// None means URL forwarding is disabled.
+    /// Also gates real Music commands, including activation.
     pub(crate) forward_url: bool,
     pub(crate) live_provider: ProviderKind,
     pub(crate) progress_interval: Duration,
@@ -37,6 +37,11 @@ pub(crate) enum DeckProvider {
     Url,
     Fake,
     Hammerspoon,
+}
+impl Options {
+    pub(crate) fn media_enabled(&self) -> bool {
+        self.provider != DeckProvider::Fake || self.live_provider == ProviderKind::Fake
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

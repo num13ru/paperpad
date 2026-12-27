@@ -1,5 +1,17 @@
 use super::*;
 
+#[test]
+fn metadata_preserves_supported_scripts_around_missing_glyphs() {
+    let mut renderer = TextRenderer::new().unwrap();
+    assert_eq!(
+        renderer.metadata_line(TextRole::NowPlayingTitle, "Привет 界\nMusic"),
+        "Привет ? Music"
+    );
+    let line = renderer.metadata_line(TextRole::NowPlayingMetadata, &"a".repeat(20000));
+    assert!(line.ends_with('…'));
+    assert!(line.len() < MAX_TEXT_BYTES);
+}
+
 fn renderer() -> TextRenderer {
     TextRenderer::new().expect("bundled fonts")
 }

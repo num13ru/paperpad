@@ -75,13 +75,29 @@ pub struct Panel {
     pub title: String,
     pub artist: String,
     pub playing: bool,
+    pub album: String,
+    pub elapsed: Option<u64>,
+    pub remaining: Option<u64>,
+    pub shuffle: Option<bool>,
+    pub repeat: Option<crate::now_playing_provider::RepeatMode>,
     pub progress: Option<u16>,
-    pub art: Option<Arc<super::Icon>>,
+    pub art: Vec<Arc<image::GrayImage>>,
+    pub artwork_revision: u64,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    OpenMusic,
+    Previous,
+    PlayPause(bool),
+    Next,
+    Seek(u16),
+    Shuffle(bool),
+    Repeat(crate::now_playing_provider::RepeatMode),
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaTap {
-    pub track: (String, u64),
-    pub seek: Option<u16>,
+    pub track: Option<(String, u64)>,
+    pub control: Control,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Intent {
@@ -294,14 +310,7 @@ impl View {
             Target::Page(_) | Target::Follow | Target::Task(_) | Target::Player
         );
         Some(Intent {
-            media: if target == Target::Player {
-                Some(MediaTap {
-                    track: self.panel.track.clone()?,
-                    seek: None,
-                })
-            } else {
-                None
-            },
+            media: None,
             target,
             generation: if local { 0 } else { state.generation },
             audio,

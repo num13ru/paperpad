@@ -3,7 +3,7 @@
 use super::{
     FrameSender, FrameTarget, LiveNowPlaying, MediaWork, Playback, PlaybackCommand, State,
 };
-use paperspoon::deck::{Deck, Icon, MediaTap, Panel};
+use paperspoon::deck::{Control, Deck, MediaTap, Panel};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -11,9 +11,13 @@ use std::{
 
 #[derive(Default)]
 pub(crate) struct Projection {
+    layout: Option<(u64, u64)>,
     last: Option<u64>,
+    timeline: bool,
     next: Option<Instant>,
-    art: Option<(u64, Arc<Icon>)>,
+    sizes: Vec<u16>,
+    art_revision: Option<u64>,
+    art: Vec<Arc<image::GrayImage>>,
 }
 struct Source {
     playback: Playback,
@@ -34,70 +38,147 @@ impl State {
     }
 }
 impl Projection {
+    #[cfg(test)]
+    pub(super) fn sample(
+        &mut self,
+        state: &State,
+        now: Instant,
+        timeline: bool,
+        step: Duration,
+    ) -> Option<Panel> {
+        if self.timeline != timeline {
+            self.configure(vec![336, 550], timeline);
+        }
+        let source = self.due(state, now)?;
+        Some(self.panel(source, now, step))
+    }
     fn hide(&mut self) {
+        self.layout = None;
         self.last = None;
         self.next = None
     }
-    #[cfg(test)]
-    pub(super) fn sample(&mut self, state: &State, now: Instant) -> Option<Panel> {
-        self.panel(state.source(), now)
-    }
-    fn panel(&mut self, state: Source, now: Instant) -> Option<Panel> {
-        if self.last == Some(state.revision) && self.next.is_none_or(|t| now < t) {
-            return None;
+    // A presentation epoch changes when the app regains the display. The deck
+    // revision changes on navigation or remapping, including same-sized pages.
+    fn bind(
+        &mut self,
+        layout: (u64, u64),
+        resolve: impl FnOnce() -> Option<(Vec<u16>, bool)>,
+    ) -> Option<()> {
+        if self.layout != Some(layout) {
+            let (sizes, timeline) = resolve()?;
+            self.configure(sizes, timeline);
+            self.layout = Some(layout);
         }
+        Some(())
+    }
+    fn configure(&mut self, sizes: Vec<u16>, timeline: bool) {
+        if self.sizes != sizes {
+            self.sizes = sizes;
+            self.art_revision = None;
+        }
+        self.timeline = timeline;
+        self.last = None;
+    }
+    fn due(&self, state: &State, now: Instant) -> Option<Source> {
+        (self.last != Some(state.revision) || self.next.is_some_and(|t| now >= t))
+            .then(|| state.source())
+    }
+    fn panel(&mut self, state: Source, now: Instant, interval: Duration) -> Panel {
         self.last = Some(state.revision);
         let playback = &state.playback;
-        self.next = playback
-            .progress_active(now)
-            .then(|| now + Duration::from_secs(1));
-        if self.art.as_ref().map(|(revision, _)| *revision) != Some(state.artwork_revision) {
-            self.art = state
-                .artwork
-                .as_ref()
-                .map(|image| (state.artwork_revision, Icon::artwork(image)));
-        }
         let track = playback.controllable_track();
-        let progress = track
-            .and_then(|t| Some((playback.position(now)? / t.duration()? * 65535.0).round() as u16));
+        let position = playback.position(now);
+        let timing = track.and_then(|t| Some((position?, t.duration()?)));
+        self.next = (self.timeline && timing.is_some() && playback.progress_active(now))
+            .then(|| now + interval);
+        if self.art_revision != Some(state.artwork_revision) {
+            self.art_revision = Some(state.artwork_revision);
+            self.art.clear();
+            if let Some(image) = &state.artwork {
+                for &side in &self.sizes {
+                    self.art.push(Arc::new(Panel::prepare_cover(image, side)));
+                }
+            }
+        }
+        let progress =
+            timing.map(|(position, duration)| (position / duration * 65535.0).round() as u16);
         let title = track
             .map(|t| t.title.as_str())
             .filter(|s| !s.is_empty())
             .unwrap_or(playback.label())
             .to_owned();
         let artist = track.and_then(|t| t.artist.clone()).unwrap_or_default();
-        Some(Panel {
+        Panel {
             title,
             artist,
             track: track.and_then(|t| Some((t.id.clone()?, state.track_revision))),
             playing: matches!(playback, Playback::Playing(_)),
             progress,
-            art: self.art.as_ref().map(|(_, art)| art.clone()),
-        })
+            album: track.and_then(|t| t.album.clone()).unwrap_or_default(),
+            elapsed: timing.map(|(p, _)| p as u64),
+            remaining: timing.map(|(p, d)| (d - p).ceil() as u64),
+            shuffle: track.and_then(|t| t.shuffle),
+            repeat: track.and_then(|t| t.repeat),
+            artwork_revision: state.artwork_revision,
+            art: self.art.clone(),
+        }
+    }
+    fn refresh(&mut self, shared: &super::Shared, interval: Duration) -> Option<(u64, Panel)> {
+        let now = Instant::now();
+        let source = self.due(&shared.state.lock().unwrap(), now)?;
+        let version = source.revision;
+        let preparing = self.art_revision != Some(source.artwork_revision);
+        let panel = self.panel(source, now, interval);
+        if preparing && !panel.art.is_empty() {
+            shared.log(&format!("nowplaying prepared sizes={:?}", self.sizes));
+        }
+        Some((version, panel))
     }
 }
 impl LiveNowPlaying {
     pub(crate) fn update_widget(&self, projection: &mut Projection, deck: &Deck) {
-        if self.frames.player_target().is_none() {
+        let Some((target, revision, epoch)) = self.frames.player_target() else {
+            if let Some(session) = self.session.lock().unwrap().as_ref() {
+                session.shared.state.lock().unwrap().visible = false;
+            }
+            projection.hide();
+            return;
+        };
+        let bound = projection.bind((epoch, revision), || {
+            let ui = self.frames.presented(target.viewport())?;
+            self.ensure().ok()?;
+            Some(ui.player_sizes(target.viewport()))
+        });
+        if bound.is_none() {
+            return;
+        }
+        let Some(shared) = self
+            .session
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|s| s.shared.clone())
+        else {
+            return;
+        };
+        let Some((version, panel)) = projection.refresh(&shared, self.progress_interval) else {
+            return;
+        };
+        if shared.state.lock().unwrap().revision != version
+            || !self
+                .frames
+                .player_target()
+                .is_some_and(|(t, r, e)| e == epoch && r == revision && t.is_same(&target))
+        {
             projection.hide();
             return;
         }
-        if self.ensure(false).is_err() {
-            return;
-        }
-        let source = self.session.lock().unwrap().as_ref().and_then(|session| {
-            let state = session.shared.state.lock().unwrap();
-            state.target.is_none().then(|| state.source())
-        });
-        if let Some(source) = source
-            && let Some(panel) = projection.panel(source, Instant::now())
-        {
-            deck.player(panel);
-        }
+        deck.player(panel);
     }
 }
 
 pub(super) struct Request {
+    epoch: u64,
     frames: FrameSender,
     target: FrameTarget,
     revision: u64,
@@ -105,8 +186,8 @@ pub(super) struct Request {
 }
 impl Request {
     pub(super) fn validate(self) -> Option<MediaTap> {
-        let (target, revision) = self.frames.player_target()?;
-        if !self.target.is_same(&target) || revision != self.revision {
+        let (target, revision, epoch) = self.frames.player_target()?;
+        if epoch != self.epoch || !self.target.is_same(&target) || revision != self.revision {
             return None;
         }
         Some(self.tap)
@@ -114,24 +195,39 @@ impl Request {
 }
 impl State {
     pub(super) fn resolve(&self, tap: MediaTap) -> Option<(Playback, String, PlaybackCommand)> {
-        let command = self.embedded_command(&tap)?;
-        Some((self.playback.clone(), tap.track.0, command))
-    }
-    pub(super) fn embedded_command(&self, tap: &MediaTap) -> Option<PlaybackCommand> {
-        let track = self.playback.controllable_track()?;
-        if self.target.is_some()
-            || self.track_revision != tap.track.1
-            || track.id.as_ref() != Some(&tap.track.0)
-        {
-            return None;
+        let current = self
+            .playback
+            .controllable_track()
+            .and_then(|t| t.id.as_ref());
+        let id = tap
+            .track
+            .filter(|(id, r)| Some(id) == current && *r == self.track_revision)
+            .map(|t| t.0);
+        if tap.control == Control::OpenMusic {
+            return Some((
+                self.playback.clone(),
+                id.unwrap_or_default(),
+                PlaybackCommand::OpenMusic,
+            ));
         }
-        Some(match tap.seek {
-            Some(value) => {
+        let track = self.playback.controllable_track()?;
+        let command = match tap.control {
+            Control::Previous => PlaybackCommand::Previous,
+            Control::Next => PlaybackCommand::Next,
+            Control::PlayPause(was) if was == matches!(self.playback, Playback::Playing(_)) => {
+                PlaybackCommand::PlayPause(was)
+            }
+            Control::Shuffle(was) if track.shuffle == Some(was) => {
+                PlaybackCommand::ToggleShuffle(was)
+            }
+            Control::Repeat(was) if track.repeat == Some(was) => PlaybackCommand::CycleRepeat(was),
+            Control::Seek(value) => {
                 self.playback.position(Instant::now())?;
                 PlaybackCommand::Seek(track.duration()? * (f64::from(value) / 65535.0))
             }
-            None => PlaybackCommand::PlayPause,
-        })
+            _ => return None,
+        };
+        Some((self.playback.clone(), id?, command))
     }
 }
 impl LiveNowPlaying {
@@ -139,13 +235,18 @@ impl LiveNowPlaying {
         if !self.allow_commands {
             return "disabled";
         }
-        let Some((target, current)) = self.frames.player_target() else {
+        let Some((target, current, epoch)) = self.frames.player_target() else {
             return "hidden";
         };
         if current != revision {
             return "stale";
         }
+        // A cover may be tapped before the deck worker's first observation.
+        if self.ensure().is_err() {
+            return "unavailable";
+        }
         let request = Request {
+            epoch,
             target,
             frames: self.frames.clone(),
             revision,

@@ -170,7 +170,10 @@ mod tests {
             assert_eq!(exit.y, screen.system_ui_region.y);
             assert_eq!(exit.height, SYSTEM_UI_HEIGHT);
             assert_eq!(exit.x + exit.width + CELL_MARGIN, screen.physical_size().0);
-            assert_eq!(exit.y, screen.remote_viewport.height);
+            assert_eq!(
+                exit.y,
+                screen.remote_viewport.y + screen.remote_viewport.height
+            );
             assert_eq!(exit.y + exit.height, screen.physical_size().1);
         }
     }

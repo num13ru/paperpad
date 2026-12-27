@@ -182,10 +182,10 @@ mod tests {
         assert_eq!(
             remote_update_region(screen, 1272, 1696).unwrap(),
             UpdateRegion {
-                top: 0,
+                top: 72,
                 left: 0,
                 width: 1272,
-                height: 1624,
+                height: 1552,
             }
         );
         assert_eq!(screen.system_ui_region.y, 1624);
@@ -209,7 +209,7 @@ mod tests {
             .unwrap(),
             ScreenRect {
                 x: 100,
-                y: 200,
+                y: 272,
                 width: 300,
                 height: 400,
             }
@@ -219,7 +219,7 @@ mod tests {
                 screen,
                 ScreenRect {
                     x: 0,
-                    y: 1624,
+                    y: 1552,
                     width: 1,
                     height: 1,
                 },

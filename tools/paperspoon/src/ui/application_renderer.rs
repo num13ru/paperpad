@@ -59,6 +59,10 @@ impl ApplicationRenderer {
     ) -> Result<(), String> {
         self.draw_text(canvas, layout, layout.title, Mono1Pixel::Black)?;
         for button in &layout.buttons {
+            if let Some(player) = &button.player {
+                self.draw_player(canvas, layout, button.label, player)?;
+                continue;
+            }
             let label_color = if button.pressed {
                 canvas.fill_rect(
                     button.bounds.x,
@@ -78,57 +82,7 @@ impl ApplicationRenderer {
                 );
                 Mono1Pixel::Black
             };
-            if let Some(player) = &button.player {
-                let mut run = button.label;
-                let panel = player.panel;
-                if let Some(rect) = player.art
-                    && let Some(image) = panel
-                        .art
-                        .as_ref()
-                        .and_then(|icon| icon.fit(rect.height.min(rect.width)))
-                {
-                    let left = rect.x + (rect.width - image.width() as u16) / 2;
-                    let top = rect.y + (rect.height - image.height() as u16) / 2;
-                    for (x, y, pixel) in image.enumerate_pixels() {
-                        if pixel.0[0] == 0 {
-                            canvas.set_pixel(left + x as u16, top + y as u16, label_color);
-                        }
-                    }
-                }
-                run.area = player.title;
-                run.text = if panel.title.is_empty() {
-                    "Music unavailable"
-                } else {
-                    &panel.title
-                };
-                self.draw_text(canvas, layout, run, label_color)?;
-                if let Some(area) = player.artist {
-                    run.area = area;
-                    run.text = &panel.artist;
-                    self.draw_text(canvas, layout, run, label_color)?;
-                }
-                if let Some(area) = player.play {
-                    canvas.outline_rect(area.x, area.y, area.width, area.height, label_color);
-                    run.area = area;
-                    run.text = if panel.playing { "Pause" } else { "Play" };
-                    self.draw_text(canvas, layout, run, label_color)?;
-                }
-                if let Some(bar) = player.seek {
-                    canvas.outline_rect(bar.x, bar.y, bar.width, bar.height, label_color);
-                    let fill = u32::from(bar.width - 8)
-                        * u32::from(panel.progress.unwrap_or_default())
-                        / 65535;
-                    if fill > 0 {
-                        canvas.fill_rect(
-                            bar.x + 4,
-                            bar.y + 4,
-                            fill as u16,
-                            bar.height - 8,
-                            label_color,
-                        );
-                    }
-                }
-            } else if let Some(detail) = &button.detail
+            if let Some(detail) = &button.detail
                 && button.bounds.height >= 90
             {
                 let mut run = button.label;
@@ -149,6 +103,125 @@ impl ApplicationRenderer {
         Ok(())
     }
 
+    fn draw_player(
+        &mut self,
+        canvas: &mut MonoCanvas,
+        layout: &ApplicationLayout<'_>,
+        mut run: TextRun<'_>,
+        player: &super::player::PlayerLayout<'_>,
+    ) -> Result<(), String> {
+        use crate::{
+            deck::Control,
+            text_renderer::{HorizontalAlignment, TextRole},
+        };
+        use Mono1Pixel::{Black, White};
+        let bounds = run.area;
+        let panel = player.panel;
+        let cover = player.cover;
+        canvas.outline_rect(bounds.x, bounds.y, bounds.width, bounds.height, Black);
+        if let Some(image) = panel
+            .art
+            .iter()
+            .find(|img| img.width().max(img.height()) == u32::from(cover.width))
+        {
+            let left = cover.x + (cover.width - image.width() as u16) / 2;
+            let top = cover.y + (cover.height - image.height() as u16) / 2;
+            for (x, y, pixel) in image.enumerate_pixels() {
+                if pixel.0[0] == 0 {
+                    canvas.set_pixel(left + x as u16, top + y as u16, Black);
+                }
+            }
+        } else if cover.width > 0 {
+            canvas.outline_rect(cover.x, cover.y, cover.width, cover.height, Black);
+            if cover.width >= 48 {
+                self.draw_text(
+                    canvas,
+                    layout,
+                    TextRun {
+                        area: cover,
+                        text: if cover.width >= 140 { "Music" } else { "M" },
+                        role: TextRole::NowPlayingTitle,
+                        ..run
+                    },
+                    Black,
+                )?;
+            }
+        }
+        for &(area, role, text) in &player.lines {
+            if !text.is_empty() {
+                let line = self.text.metadata_line(role, text);
+                self.draw_text(
+                    canvas,
+                    layout,
+                    TextRun {
+                        area,
+                        role,
+                        text: &line,
+                        alignment: HorizontalAlignment::Left,
+                        ..run
+                    },
+                    Black,
+                )?;
+            }
+        }
+        run.role = TextRole::NowPlayingState;
+        for &(area, control, text) in &player.buttons {
+            let enabled = player.hit(area.x, area.y, false).is_some();
+            let pressed = enabled && player.pressed == Some(control);
+            if pressed {
+                canvas.fill_rect(area.x, area.y, area.width, area.height, Black);
+            } else if enabled {
+                canvas.outline_rect(area.x, area.y, area.width, area.height, Black);
+            }
+            self.draw_text(
+                canvas,
+                layout,
+                TextRun { area, text, ..run },
+                if pressed { White } else { Black },
+            )?;
+        }
+        if let (Some(bar), Some(times)) = (player.seek, player.times) {
+            let height = if matches!(player.pressed, Some(Control::Seek(_))) {
+                40
+            } else {
+                24
+            };
+            let y = bar.y + (bar.height - height) / 2;
+            canvas.outline_rect(bar.x, y, bar.width, height, Black);
+            if let Some(value) = panel.progress {
+                let fill = (u32::from(bar.width) * u32::from(value) / 65535) as u16;
+                if fill > 0 {
+                    canvas.fill_rect(bar.x, y, fill, height, Black);
+                }
+            }
+            for (seconds, prefix, alignment) in [
+                (panel.elapsed, "", HorizontalAlignment::Left),
+                (panel.remaining, "-", HorizontalAlignment::Right),
+            ] {
+                let text = seconds.map_or_else(
+                    || "--:--".into(),
+                    |s| format!("{prefix}{}:{:02}", s / 60, s % 60),
+                );
+                let mut area = times;
+                area.width /= 2;
+                if alignment == HorizontalAlignment::Right {
+                    area.x += area.width;
+                }
+                self.draw_text(
+                    canvas,
+                    layout,
+                    TextRun {
+                        area,
+                        text: &text,
+                        alignment,
+                        ..run
+                    },
+                    Black,
+                )?;
+            }
+        }
+        Ok(())
+    }
     fn draw_app(
         &mut self,
         canvas: &mut MonoCanvas,

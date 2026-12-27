@@ -29,12 +29,11 @@ fn operator_restores_application_and_reports_only_successful_frame_changes() {
     };
     let mut dispatch = |command| operator.dispatch(command, Some(&target));
 
-    dispatch(OperatorCommand::LiveNowPlaying(LiveCommand::Start)).unwrap();
-    assert!(live.status().starts_with("Now Playing active"));
+    dispatch(OperatorCommand::Provider(ProviderCommand::Status)).unwrap();
+    assert!(live.status().contains("inactive"));
     assert_eq!(viewport_rx.try_recv(), Err(mpsc::TryRecvError::Empty));
 
-    dispatch(OperatorCommand::LiveNowPlaying(LiveCommand::Stop)).unwrap();
-    assert_eq!(live.status(), "Now Playing stopped");
+    dispatch(OperatorCommand::application_frame(128, 128).unwrap()).unwrap();
     assert_eq!(viewport_rx.try_recv(), Ok(Some((128, 128))));
 
     dispatch(OperatorCommand::application_frame(128, 128).unwrap()).unwrap();
@@ -42,10 +41,10 @@ fn operator_restores_application_and_reports_only_successful_frame_changes() {
     assert!(dispatch(OperatorCommand::Frame(gray)).is_err());
     assert_eq!(viewport_rx.try_recv(), Err(mpsc::TryRecvError::Empty));
 
-    dispatch(OperatorCommand::LiveNowPlaying(LiveCommand::Start)).unwrap();
+    assert!(dispatch(OperatorCommand::Provider(ProviderCommand::Refresh)).is_err());
     let white = diagnostic(DiagnosticPattern::White, 129, 128);
     dispatch(OperatorCommand::Frame(white)).unwrap();
-    assert_eq!(live.status(), "Now Playing stopped");
+    assert!(live.status().contains("inactive"));
     assert_eq!(viewport_rx.try_recv(), Ok(None));
     assert_eq!(viewport_rx.try_recv(), Err(mpsc::TryRecvError::Empty));
 
@@ -107,12 +106,17 @@ fn parse_options_positional_and_forward_url_coexist() {
 
 #[test]
 fn removed_mode_flags_are_rejected_instead_of_becoming_log_paths() {
-    for flag in ["--tui", "--no-tui"] {
+    for flag in ["--tui", "--no-tui", "--now-playing-helper"] {
         assert_eq!(
             parse_options(&["paperspoon".to_string(), flag.to_string()]).unwrap_err(),
             format!("unknown option {flag}")
         );
     }
+}
+#[test]
+fn simulation_never_defaults_to_music() {
+    let options = parse_options(&["paperspoon".into(), "--deck-provider=fake".into()]).unwrap();
+    assert!(!options.media_enabled());
 }
 
 #[test]

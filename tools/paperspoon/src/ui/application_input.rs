@@ -1,7 +1,25 @@
 //! Host-owned application contact tracking and hit testing.
 
 use crate::application_ui::ApplicationUi;
+use crate::deck::{Control, Intent};
 use paper_protocol::{V2Pointer, V2PointerPhase};
+
+impl Intent {
+    // Only the seek position and the optional cover reveal can change during a hold.
+    fn release(mut self, mut released: Self) -> Option<Self> {
+        if let (Some(down), Some(up)) = (&mut self.media, &mut released.media) {
+            match (down.control, up.control) {
+                (Control::OpenMusic, Control::OpenMusic) if down.track != up.track => {
+                    down.track = None;
+                    up.track = None;
+                }
+                (Control::Seek(_), Control::Seek(_)) => down.control = up.control,
+                _ => {}
+            }
+        }
+        (self == released).then_some(released)
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ApplicationActivation {
@@ -82,12 +100,11 @@ impl ApplicationInput {
                     {
                         self.armed
                             .take()
-                            .filter(|intent| {
-                                self.armed_deck.ptr_eq(&ui.revision())
-                                    && ui.at(armed_id, pointer.x(), pointer.y(), false).as_ref()
-                                        == Some(intent)
+                            .filter(|_| self.armed_deck.ptr_eq(&ui.revision()))
+                            .and_then(|armed| {
+                                let released = ui.at(armed_id, pointer.x(), pointer.y(), true)?;
+                                armed.release(released)
                             })
-                            .and_then(|_| ui.at(armed_id, pointer.x(), pointer.y(), true))
                             .map(|intent| ApplicationActivation {
                                 button_id: armed_id,
                                 action_id: intent.target.id().into(),
@@ -107,7 +124,17 @@ impl ApplicationInput {
         ApplicationInputResult {
             activation,
             pressed_button,
-            visual_changed: ui.set_pressed_button(pressed_button),
+            visual_changed: {
+                let media = pressed_button.and_then(|_| self.armed.as_ref()?.media.clone());
+                if media
+                    .as_ref()
+                    .is_some_and(|t| t.control == Control::OpenMusic)
+                {
+                    ui.set_pressed_button(None)
+                } else {
+                    ui.press(pressed_button, media)
+                }
+            },
         }
     }
 }
@@ -182,7 +209,10 @@ mod tests {
             input.handle_pointer(&mut ui, down);
             let up = pointer(V2PointerPhase::Up, x, bar.y);
             let tap = input.handle_pointer(&mut ui, up).activation.unwrap();
-            assert_eq!(tap.intent.media.unwrap().seek, Some(value));
+            assert_eq!(
+                tap.intent.media.unwrap().control,
+                crate::deck::Control::Seek(value)
+            );
             assert!(input.handle_pointer(&mut ui, up).activation.is_none());
         }
         input.handle_pointer(&mut ui, down);

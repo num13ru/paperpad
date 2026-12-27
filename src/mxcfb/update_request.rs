@@ -165,18 +165,19 @@ pub(super) fn next_full_gc16_system_ui_request(
     request_for_region(update_region, markers.next_marker(), MxcfbWaveform::Gc16)
 }
 
-/// Full-screen GC16 refresh used after restoring the framebuffer bytes that
-/// preceded direct rendering.
-pub(super) fn next_full_screen_gc16_request(
-    visible_width: u32,
-    visible_height: u32,
+/// Refresh restored PaperPad rows, leaving the Kindle status bar alone.
+pub(super) fn next_restore_request(
+    screen: ScreenLayout,
     markers: &mut UpdateMarkerSequence,
 ) -> Result<UpdateDataMtk> {
+    let (width, height) = screen.physical_size();
+    let (visible_width, visible_height) = (u32::from(width), u32::from(height));
+    let top = u32::from(screen.remote_viewport.y);
     let update_region = checked_visible_region(
         0,
-        0,
+        top,
         visible_width,
-        visible_height,
+        visible_height - top,
         visible_width,
         visible_height,
     )?;
@@ -224,7 +225,7 @@ mod tests {
         );
         assert_eq!(
             (remote.update_region.top, remote.update_region.height),
-            (0, 1624)
+            (72, 1552)
         );
         assert_eq!(local.waveform_mode, remote.waveform_mode);
         assert_eq!(local.update_mode, remote.update_mode);
@@ -271,32 +272,31 @@ mod tests {
     }
 
     #[test]
-    fn restoration_request_covers_the_entire_visible_screen() {
+    fn restoration_request_skips_status_and_includes_exit() {
         let mut markers = UpdateMarkerSequence::for_process();
-        let request = next_full_screen_gc16_request(1272, 1696, &mut markers).unwrap();
+        let screen = ScreenLayout::new(1272, 1696).unwrap();
+        let request = next_restore_request(screen, &mut markers).unwrap();
         assert_eq!(
             request.update_region,
             UpdateRegion {
-                top: 0,
+                top: 72,
                 left: 0,
                 width: 1272,
-                height: 1696,
+                height: 1624,
             }
         );
         assert_eq!(request.waveform_mode, WAVEFORM_GC16);
         assert_eq!(request.update_mode, UPDATE_MODE_FULL);
-        assert!(next_full_screen_gc16_request(0, 1696, &mut markers).is_err());
-        assert!(next_full_screen_gc16_request(1272, 0, &mut markers).is_err());
     }
 
     #[test]
     fn pw6_request_is_full_gc16_for_remote_viewport_only() {
         let screen = ScreenLayout::new(1272, 1696).unwrap();
         let request = full_gc16_remote_request(screen, 1272, 1696, 17).unwrap();
-        assert_eq!(request.update_region.top, 0);
+        assert_eq!(request.update_region.top, 72);
         assert_eq!(request.update_region.left, 0);
         assert_eq!(request.update_region.width, 1272);
-        assert_eq!(request.update_region.height, 1624);
+        assert_eq!(request.update_region.height, 1552);
         assert_eq!(request.waveform_mode, WAVEFORM_GC16);
         assert_eq!(request.update_mode, UPDATE_MODE_FULL);
         assert_eq!(request.update_marker, 17);

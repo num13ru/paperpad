@@ -14,7 +14,6 @@ use paper_protocol::{Gray8Frame, Mono1Frame, PixelFormat, V2PixelFormats, encode
 use paperspoon::application_input::ApplicationInput;
 use paperspoon::application_renderer::ApplicationRenderer;
 use paperspoon::application_ui::ApplicationUi;
-use paperspoon::now_playing::load_now_playing_frame;
 use paperspoon::operator::DiagnosticFrame;
 use paperspoon::operator_log;
 
@@ -30,9 +29,9 @@ pub(crate) struct FrameSender {
 }
 
 pub(crate) struct FrameSenderState {
+    application_epoch: u64,
     application_display: Option<(FrameTarget, ApplicationUi)>,
     pub(crate) next_frame_id: u64,
-    pub(crate) live_active: bool,
     pub(crate) authoritative: Option<AuthoritativeFrame>,
     pub(crate) last_application_frame: Option<Mono1Frame>,
     pub(crate) application_renderer: Option<ApplicationRenderer>,
@@ -46,7 +45,6 @@ pub(crate) enum AuthoritativeFrame {
     Application { viewport: (u16, u16) },
     Diagnostic(DiagnosticFrame),
     Jpeg(Arc<Gray8Frame>),
-    NowPlaying(Arc<Gray8Frame>),
 }
 
 impl AuthoritativeFrame {
@@ -54,14 +52,14 @@ impl AuthoritativeFrame {
         match self {
             Self::Application { viewport } => *viewport,
             Self::Diagnostic(frame) => frame.dimensions(),
-            Self::Jpeg(frame) | Self::NowPlaying(frame) => (frame.width(), frame.height()),
+            Self::Jpeg(frame) => (frame.width(), frame.height()),
         }
     }
 
     pub(crate) fn application_viewport(&self) -> Option<(u16, u16)> {
         match self {
             Self::Application { viewport } => Some(*viewport),
-            Self::Diagnostic(_) | Self::Jpeg(_) | Self::NowPlaying(_) => None,
+            Self::Diagnostic(_) | Self::Jpeg(_) => None,
         }
     }
 
@@ -69,7 +67,7 @@ impl AuthoritativeFrame {
         match self {
             Self::Application { .. } => PixelFormat::Mono1,
             Self::Diagnostic(frame) => frame.pixel_format(),
-            Self::Jpeg(_) | Self::NowPlaying(_) => PixelFormat::Gray8,
+            Self::Jpeg(_) => PixelFormat::Gray8,
         }
     }
 }
@@ -85,12 +83,6 @@ pub(crate) struct SentFrame {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SentJpeg {
-    pub(crate) sent: SentFrame,
-    pub(crate) viewport: (u16, u16),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct SentNowPlaying {
     pub(crate) sent: SentFrame,
     pub(crate) viewport: (u16, u16),
 }
@@ -114,9 +106,9 @@ impl FrameSender {
         Self {
             current,
             state: Arc::new(Mutex::new(FrameSenderState {
+                application_epoch: 0,
                 application_display: None,
                 next_frame_id: 1,
-                live_active: false,
                 authoritative: None,
                 last_application_frame: None,
                 application_renderer: None,
@@ -125,10 +117,6 @@ impl FrameSender {
                 compression_scratch: Vec::new(),
             })),
         }
-    }
-
-    pub(crate) fn set_live_active(&self, active: bool) {
-        self.state.lock().expect("frame sender lock").live_active = active;
     }
 
     pub(crate) fn frame_target(
@@ -261,6 +249,21 @@ impl FrameSender {
         self.send_jpeg_frame(frame, target)
     }
 
+    fn gray_target(&self, expected: Option<&FrameTarget>) -> Result<Option<FrameTarget>, String> {
+        match self.frame_target(PixelFormat::Gray8) {
+            Ok(target) if expected.is_some_and(|expected| !expected.is_same(&target)) => {
+                Err("PaperPad connection or viewport changed before the command could run".into())
+            }
+            Ok(target) => Ok(Some(target)),
+            Err(FrameTargetError::NoConnection) => Ok(None),
+            Err(FrameTargetError::UnsupportedPixelFormat) => {
+                Err("connected PaperPad does not support Gray8 frames".into())
+            }
+            Err(FrameTargetError::ViewportUnavailable) => {
+                Err("connected PaperPad has no active viewport".into())
+            }
+        }
+    }
     pub(crate) fn send_jpeg_frame(
         &self,
         frame: Arc<Gray8Frame>,
@@ -280,86 +283,6 @@ impl FrameSender {
             Some(AuthoritativeFrame::Jpeg(frame)),
         )?;
         Ok(sent.map(|sent| SentJpeg { sent, viewport }))
-    }
-
-    pub(crate) fn send_now_playing(
-        &self,
-        expected: Option<&FrameTarget>,
-    ) -> Result<Option<SentNowPlaying>, String> {
-        self.send_now_playing_to(load_now_playing_frame, expected)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn send_now_playing_with(
-        &self,
-        load: impl FnOnce(u16, u16) -> Result<Gray8Frame, String>,
-    ) -> Result<Option<SentNowPlaying>, String> {
-        self.send_now_playing_to(load, None)
-    }
-
-    fn gray_target(&self, expected: Option<&FrameTarget>) -> Result<Option<FrameTarget>, String> {
-        match self.frame_target(PixelFormat::Gray8) {
-            Ok(target) if expected.is_some_and(|expected| !expected.is_same(&target)) => {
-                Err("PaperPad connection or viewport changed before the command could run".into())
-            }
-            Ok(target) => Ok(Some(target)),
-            Err(FrameTargetError::NoConnection) => Ok(None),
-            Err(FrameTargetError::UnsupportedPixelFormat) => {
-                Err("connected PaperPad does not support Gray8 frames".into())
-            }
-            Err(FrameTargetError::ViewportUnavailable) => {
-                Err("connected PaperPad has no active viewport".into())
-            }
-        }
-    }
-
-    fn send_now_playing_to(
-        &self,
-        load: impl FnOnce(u16, u16) -> Result<Gray8Frame, String>,
-        expected: Option<&FrameTarget>,
-    ) -> Result<Option<SentNowPlaying>, String> {
-        let Some(target) = self.gray_target(expected)? else {
-            return Ok(None);
-        };
-        let viewport = target.viewport();
-        let frame = Arc::new(load(viewport.0, viewport.1)?);
-        self.send_now_playing_frame(frame, target)
-    }
-
-    pub(crate) fn send_now_playing_frame(
-        &self,
-        frame: Arc<Gray8Frame>,
-        target: FrameTarget,
-    ) -> Result<Option<SentNowPlaying>, String> {
-        let viewport = target.viewport();
-        let encoded_frame = Arc::clone(&frame);
-        let mut state = self.state.lock().expect("frame sender lock");
-        let sent = self.send_locked(
-            &mut state,
-            PixelFormat::Gray8,
-            Some(&target),
-            move |frame_id| {
-                encode_v2_frame(frame_id, encoded_frame.as_ref())
-                    .map_err(|error| format!("failed to encode Now Playing frame: {error}"))
-            },
-            Some(AuthoritativeFrame::NowPlaying(frame)),
-        )?;
-        Ok(sent.map(|sent| SentNowPlaying { sent, viewport }))
-    }
-
-    pub(crate) fn send_live_frame(
-        &self,
-        frame: &Gray8Frame,
-        target: &FrameTarget,
-        cancel: &std::sync::atomic::AtomicBool,
-    ) -> Result<Option<SentFrame>, String> {
-        let mut state = self.state.lock().expect("frame sender lock");
-        if !state.live_active || cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            return Ok(None);
-        }
-        self.send_transient_locked(&mut state, PixelFormat::Gray8, target, |id| {
-            encode_v2_frame(id, frame).map_err(|error| error.to_string())
-        })
     }
 
     pub(crate) fn send_video_frame(
@@ -395,9 +318,6 @@ impl FrameSender {
         pixel_formats: V2PixelFormats,
     ) -> Result<Option<HelloFrame>, String> {
         let mut state = self.state.lock().expect("frame sender lock");
-        if state.live_active && pixel_formats.supports(PixelFormat::Gray8) {
-            return Ok(None);
-        }
         let retained = state
             .authoritative
             .as_ref()
@@ -424,7 +344,7 @@ impl FrameSender {
                 |frame_id| diagnostic.encode(frame_id),
                 Some(frame.clone()),
             )?,
-            AuthoritativeFrame::Jpeg(gray8) | AuthoritativeFrame::NowPlaying(gray8) => {
+            AuthoritativeFrame::Jpeg(gray8) => {
                 let encoded_frame = Arc::clone(gray8);
                 self.send_locked(
                     &mut state,

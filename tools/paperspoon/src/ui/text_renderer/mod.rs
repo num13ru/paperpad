@@ -240,6 +240,46 @@ impl TextRenderer {
         })
     }
 
+    /// External metadata must never make the rest of the application unrenderable.
+    /// Inspect all missing clusters in one shaping pass, including mixed scripts.
+    pub(crate) fn metadata_line(&mut self, role: TextRole, text: &str) -> String {
+        let mut chars = text.chars();
+        let mut line: String = chars
+            .by_ref()
+            .take(512)
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        if chars.next().is_some() {
+            line.push('…');
+        }
+        if line.is_ascii() {
+            return line;
+        }
+        let style = role.style();
+        let mut buffer = new_buffer(&mut self.font_system, style);
+        let mut buffer = buffer.borrow_with(&mut self.font_system);
+        buffer.set_wrap(Wrap::None);
+        buffer.set_text(&line, &attrs_for(style), Shaping::Advanced, None);
+        let missing = buffer
+            .layout_runs()
+            .flat_map(|run| run.glyphs.iter())
+            .filter(|g| g.glyph_id == 0)
+            .map(|g| g.start)
+            .collect::<BTreeSet<_>>();
+        if missing.is_empty() {
+            return line;
+        }
+        line.grapheme_indices(true)
+            .map(|(i, g)| {
+                if missing.range(i..i + g.len()).next().is_some() {
+                    "?"
+                } else {
+                    g
+                }
+            })
+            .collect()
+    }
+
     pub fn measure(
         &mut self,
         role: TextRole,

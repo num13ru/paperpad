@@ -3,6 +3,9 @@
 /// Height reserved for PaperPad-owned system UI at the bottom of the screen.
 pub(crate) const SYSTEM_UI_HEIGHT: u16 = 72;
 
+/// Kindle redraws its clock and wireless indicators independently of PaperPad.
+const KINDLE_STATUS_HEIGHT: u16 = 72;
+
 /// Signed physical-screen coordinate received from the active input backend.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhysicalPoint {
@@ -53,7 +56,7 @@ pub(crate) struct ScreenLayout {
 }
 
 impl ScreenLayout {
-    /// Partition a non-empty physical screen into remote and local ownership.
+    /// Keep the native status bar above the remote viewport and Exit below it.
     ///
     /// If the screen is shorter than the full system strip, PaperPad owns all
     /// available rows and exposes an empty remote viewport.
@@ -63,19 +66,25 @@ impl ScreenLayout {
         }
 
         let system_height = height.min(SYSTEM_UI_HEIGHT);
-        let remote_height = height - system_height;
+        let system_top = height - system_height;
+        // Keep tiny displays usable when the two strips would consume every row.
+        let top = if system_top > KINDLE_STATUS_HEIGHT {
+            KINDLE_STATUS_HEIGHT
+        } else {
+            0
+        };
 
         Some(Self {
             physical_size: (width, height),
             remote_viewport: ScreenRect {
                 x: 0,
-                y: 0,
+                y: top,
                 width,
-                height: remote_height,
+                height: system_top - top,
             },
             system_ui_region: ScreenRect {
                 x: 0,
-                y: remote_height,
+                y: system_top,
                 width,
                 height: system_height,
             },
@@ -104,9 +113,9 @@ mod tests {
             layout.remote_viewport,
             ScreenRect {
                 x: 0,
-                y: 0,
+                y: 72,
                 width: 1272,
-                height: 1624,
+                height: 1552,
             }
         );
         assert_eq!(
@@ -134,10 +143,12 @@ mod tests {
 
             assert_eq!(layout.remote_viewport.width, physical_width);
             assert_eq!(layout.system_ui_region.width, physical_width);
-            assert_eq!(layout.remote_viewport.y, 0);
-            assert_eq!(layout.system_ui_region.y, layout.remote_viewport.height);
             assert_eq!(
-                layout.remote_viewport.height + layout.system_ui_region.height,
+                layout.system_ui_region.y,
+                layout.remote_viewport.y + layout.remote_viewport.height
+            );
+            assert_eq!(
+                layout.system_ui_region.y + layout.system_ui_region.height,
                 physical_height
             );
         }
@@ -158,17 +169,18 @@ mod tests {
         let layout = ScreenLayout::new(1272, 1696).expect("screen layout");
 
         assert_eq!(
-            layout.physical_to_remote(PhysicalPoint { x: 0, y: 0 }),
+            layout.physical_to_remote(PhysicalPoint { x: 0, y: 72 }),
             Some(RemotePoint { x: 0, y: 0 })
         );
         assert_eq!(
             layout.physical_to_remote(PhysicalPoint { x: 1271, y: 1623 }),
-            Some(RemotePoint { x: 1271, y: 1623 })
+            Some(RemotePoint { x: 1271, y: 1551 })
         );
         for outside in [
-            PhysicalPoint { x: -1, y: 0 },
+            PhysicalPoint { x: 0, y: 71 },
+            PhysicalPoint { x: -1, y: 72 },
             PhysicalPoint { x: 0, y: -1 },
-            PhysicalPoint { x: 1272, y: 0 },
+            PhysicalPoint { x: 1272, y: 72 },
             PhysicalPoint { x: 0, y: 1624 },
         ] {
             assert_eq!(layout.physical_to_remote(outside), None);

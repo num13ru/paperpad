@@ -78,14 +78,25 @@ impl WritableFramebuffer {
 
     /// Restore a snapshot created for this exact mapped span. Length is
     /// checked before the first device-memory store.
-    pub(super) fn restore_visible(&mut self, snapshot: &[u8]) -> Result<()> {
+    pub(super) fn restore_visible(&mut self, snapshot: &[u8], top: u16) -> Result<usize> {
         ensure!(
             snapshot.len() == self.len,
             "framebuffer snapshot length {} differs from mapping length {}",
             snapshot.len(),
             self.len
         );
-        self.write_at(0, snapshot)
+        // The native clock can change after the startup snapshot.
+        let row = self
+            .geometry
+            .yoffset
+            .checked_add(u32::from(top))
+            .context("restore row overflow")?;
+        let offset = usize::try_from(row)?
+            .checked_mul(usize::try_from(self.geometry.line_length)?)
+            .context("restore offset overflow")?;
+        let bytes = snapshot.get(offset..).context("restore outside snapshot")?;
+        self.write_at(offset, bytes)?;
+        Ok(bytes.len())
     }
 
     /// Write a fully in-bounds byte run. A bad range changes no bytes.

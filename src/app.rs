@@ -284,13 +284,26 @@ mod tests {
             cancelled.remote(),
             Some(RemotePointerEvent {
                 kind: PointerEventKind::Release,
-                point: RemotePoint {
-                    x: SIZE.0,
-                    y: SIZE.1 - crate::ui::screen::SYSTEM_UI_HEIGHT,
-                },
+                point: RemotePoint { x: SIZE.0, y: 1552 },
             })
         );
         assert_eq!(cancelled.activation(), None);
+    }
+
+    #[test]
+    fn kindle_status_bar_cannot_start_a_remote_contact() {
+        let mut state = AppState::new(SIZE);
+        let status = PhysicalPoint { x: 100, y: 71 };
+        let first = PhysicalPoint { x: 100, y: 72 };
+        let down = state.handle_pointer(pointer(PointerEventKind::Press, status));
+        assert_eq!(down.remote(), None);
+        let up = state.handle_pointer(pointer(PointerEventKind::Release, first));
+        assert_eq!(up.remote(), None);
+        assert_eq!(up.activation(), None);
+        let down = state.handle_pointer(pointer(PointerEventKind::Press, first));
+        assert_eq!(down.remote().unwrap().point, RemotePoint { x: 100, y: 0 });
+        let up = state.handle_pointer(pointer(PointerEventKind::Release, status));
+        assert_eq!(up.remote().unwrap().point, RemotePoint { x: 1272, y: 1552 });
     }
 
     #[test]
@@ -335,10 +348,7 @@ mod tests {
             repeated.remote(),
             Some(RemotePointerEvent {
                 kind: PointerEventKind::Release,
-                point: RemotePoint {
-                    x: SIZE.0,
-                    y: SIZE.1 - crate::ui::screen::SYSTEM_UI_HEIGHT,
-                },
+                point: RemotePoint { x: SIZE.0, y: 1552 },
             })
         );
         let release = state.handle_pointer(pointer(PointerEventKind::Release, point));

@@ -1,8 +1,8 @@
 //! Network- and renderer-independent model of the host-owned application UI.
 
+pub use super::{Rect, player::PlayerLayout};
+use crate::deck::{Deck, MediaTap};
 use crate::text_renderer::{HorizontalAlignment, TextOverflow, TextRole};
-
-use crate::deck::Deck;
 use std::{cell::RefCell, sync::Arc};
 const CELL_MARGIN: u16 = 20;
 const GRID_TOP_INSET: u16 = 60;
@@ -12,26 +12,6 @@ const TITLE_BASELINE: u16 = 40;
 
 /// PaperSpoon application title.
 pub const TITLE_TEXT: &str = "PaperSpoon button grid: tap 1-9";
-
-/// Half-open rectangle in remote-viewport coordinates.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Rect {
-    pub x: u16,
-    pub y: u16,
-    pub width: u16,
-    pub height: u16,
-}
-
-impl Rect {
-    pub(crate) fn contains(self, x: u16, y: u16) -> bool {
-        let x = u32::from(x);
-        let y = u32::from(y);
-        x >= u32::from(self.x)
-            && y >= u32::from(self.y)
-            && x < u32::from(self.x) + u32::from(self.width)
-            && y < u32::from(self.y) + u32::from(self.height)
-    }
-}
 
 /// Vertical placement resolved from font metrics by the application renderer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -64,60 +44,9 @@ pub struct ButtonLayout<'a> {
 }
 
 #[derive(Debug, Clone, Eq, PartialEq)]
-pub struct PlayerLayout<'a> {
-    pub panel: &'a crate::deck::Panel,
-    pub seek: Option<Rect>,
-    pub play: Option<Rect>,
-    pub title: Rect,
-    pub artist: Option<Rect>,
-    pub art: Option<Rect>,
-}
-impl<'a> PlayerLayout<'a> {
-    fn new(bounds: Rect, panel: &'a crate::deck::Panel) -> Self {
-        let area = horizontal_inset(bounds, 12);
-        let controls = area.width >= 220 && area.height >= 154 && panel.track.is_some();
-        let bottom = area.y + area.height;
-        let play = controls.then(|| Rect {
-            x: area.x,
-            y: bottom - 84,
-            width: 120,
-            height: 72,
-        });
-        let seek = (controls && panel.progress.is_some()).then(|| Rect {
-            x: area.x + 136,
-            y: bottom - 84,
-            width: area.width - 136,
-            height: 72,
-        });
-        let mut title = Rect {
-            height: area.height - if controls { 96 } else { 0 },
-            ..area
-        };
-        let art =
-            (title.height >= 160 && title.width >= 460 && panel.art.is_some()).then_some(Rect {
-                width: 208,
-                ..title
-            });
-        if art.is_some() {
-            title.x += 220;
-            title.width -= 220;
-        }
-        let artist = (title.height >= 110 && !panel.artist.is_empty()).then(|| {
-            title.height /= 2;
-            Rect {
-                y: title.y + title.height,
-                ..title
-            }
-        });
-        Self {
-            panel,
-            seek,
-            play,
-            title,
-            artist,
-            art,
-        }
-    }
+enum Pressed {
+    Key(u8),
+    Player { slot: u8, tap: MediaTap },
 }
 
 /// Complete host application layout for one remote viewport.
@@ -138,7 +67,7 @@ pub struct ApplicationUi {
     deck: Arc<Deck>,
     geometry: RefCell<Geometry>,
     status: Option<String>,
-    pressed_button: Option<u8>,
+    pressed: Option<Pressed>,
 }
 
 impl Default for ApplicationUi {
@@ -152,7 +81,11 @@ impl ApplicationUi {
         next.view = self.deck.view();
         if next.view.revision != self.view.revision {
             next.geometry.take();
-            next.pressed_button = None
+            next.set_pressed_button(None);
+        } else if let Some(Pressed::Player { tap, .. }) = &next.pressed
+            && !next.view.panel.accepts(tap)
+        {
+            next.set_pressed_button(None);
         }
         next
     }
@@ -162,7 +95,7 @@ impl ApplicationUi {
             view: deck.view(),
             geometry: Default::default(),
             status: None,
-            pressed_button: None,
+            pressed: None,
         }
     }
 
@@ -174,6 +107,19 @@ impl ApplicationUi {
         (self.has_player() && self.view.revision == self.deck.revision())
             .then_some(self.view.revision)
     }
+    pub fn player_sizes(&self, viewport: (u16, u16)) -> (Vec<u16>, bool) {
+        let mut sizes = vec![];
+        let mut time = false;
+        if let Some(layout) = self.layout(viewport.0, viewport.1) {
+            for p in layout.buttons.into_iter().filter_map(|b| b.player) {
+                time |= p.seek.is_some();
+                if p.cover.width > 0 && !sizes.contains(&p.cover.width) {
+                    sizes.push(p.cover.width);
+                }
+            }
+        }
+        (sizes, time)
+    }
     fn has_player(&self) -> bool {
         self.view
             .page
@@ -182,7 +128,7 @@ impl ApplicationUi {
     }
     pub(crate) fn at(&self, id: u8, x: u16, y: u16, release: bool) -> Option<crate::deck::Intent> {
         let mut intent = self.capture(id)?;
-        if let Some(media) = &mut intent.media {
+        if intent.target == crate::deck::Target::Player {
             let bounds = self
                 .geometry
                 .borrow()
@@ -191,15 +137,11 @@ impl ApplicationUi {
                 .find(|(slot, _)| *slot == id)?
                 .1;
             let layout = PlayerLayout::new(bounds, &self.view.panel);
-            if let Some(bar) = layout.seek.filter(|r| r.contains(x, y)) {
-                media.seek = Some(if release {
-                    (u32::from(x - bar.x) * 65535 / u32::from(bar.width - 1)) as u16
-                } else {
-                    0
-                });
-            } else if !layout.play.is_some_and(|r| r.contains(x, y)) {
+            let media = layout.hit(x, y, release)?;
+            if !self.deck.view().panel.accepts(&media) {
                 return None;
             }
+            intent.media = Some(media);
         }
         Some(intent)
     }
@@ -227,10 +169,17 @@ impl ApplicationUi {
     }
     /// Replace the host-owned pressed button and report whether rendering changed.
     pub(crate) fn set_pressed_button(&mut self, pressed_button: Option<u8>) -> bool {
-        if self.pressed_button == pressed_button {
+        self.press(pressed_button, None)
+    }
+    pub(crate) fn press(&mut self, pressed_button: Option<u8>, media: Option<MediaTap>) -> bool {
+        let next = pressed_button.map(|slot| match media {
+            Some(tap) => Pressed::Player { slot, tap },
+            None => Pressed::Key(slot),
+        });
+        if self.pressed == next {
             return false;
         }
-        self.pressed_button = pressed_button;
+        self.pressed = next;
         true
     }
 
@@ -293,13 +242,21 @@ impl ApplicationUi {
                 .cells
                 .iter()
                 .map(|&(id, bounds)| ButtonLayout {
-                    player: (self.view.page.target(id) == Some(&crate::deck::Target::Player))
-                        .then(|| PlayerLayout::new(bounds, &self.view.panel)),
+                    player: (self.view.page.target(id) == Some(&crate::deck::Target::Player)).then(
+                        || {
+                            PlayerLayout::new(bounds, &self.view.panel).with_feedback(
+                                match &self.pressed {
+                                    Some(Pressed::Player { slot, tap }) if *slot == id => Some(tap),
+                                    _ => None,
+                                },
+                            )
+                        },
+                    ),
                     detail: self.view.detail(id, snapshot),
                     app: self.view.page.display(id, snapshot),
                     id,
                     bounds,
-                    pressed: self.pressed_button == Some(id),
+                    pressed: self.pressed == Some(Pressed::Key(id)),
                     label: TextRun {
                         area: bounds,
                         vertical: VerticalTextPlacement::Center,

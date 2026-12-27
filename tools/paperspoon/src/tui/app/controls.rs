@@ -1,7 +1,7 @@
 //! Operator button definitions and their grouping in the console.
 
 use crate::now_playing_provider::FakeChange;
-use crate::operator::{DiagnosticPattern, LiveCommand, VideoCommand, VideoMode};
+use crate::operator::{DiagnosticPattern, ProviderCommand, VideoCommand, VideoMode};
 
 use super::TuiApp;
 
@@ -14,8 +14,7 @@ pub enum ButtonKind {
     Application,
     GrayEditor,
     JpegEditor,
-    NowPlaying,
-    Live(LiveCommand),
+    Provider(ProviderCommand),
     Video(VideoCommand),
     SeekEditor,
 }
@@ -33,8 +32,8 @@ pub struct Group {
 }
 
 impl TuiApp {
-    pub(super) fn build_groups() -> Vec<Group> {
-        vec![
+    pub(super) fn build_groups(fake_provider_enabled: bool) -> Vec<Group> {
+        let mut groups = vec![
             Group {
                 title: "Application".to_string(),
                 buttons: vec![
@@ -101,35 +100,28 @@ impl TuiApp {
                     kind: ButtonKind::JpegEditor,
                 }],
             },
-            Self::now_playing_group(),
-            Self::video_group(),
-            Self::test_provider_group(),
-        ]
+        ];
+        if fake_provider_enabled {
+            groups.push(Self::now_playing_group());
+        }
+        groups.push(Self::video_group());
+        if fake_provider_enabled {
+            groups.push(Self::test_provider_group());
+        }
+        groups
     }
 
     fn now_playing_group() -> Group {
         Group {
-            title: "Now Playing".to_string(),
+            title: "Music provider".into(),
             buttons: vec![
                 Button {
-                    label: "Start".to_string(),
-                    kind: ButtonKind::Live(LiveCommand::Start),
-                },
-                Button {
-                    label: "Stop".to_string(),
-                    kind: ButtonKind::Live(LiveCommand::Stop),
-                },
-                Button {
                     label: "Status".to_string(),
-                    kind: ButtonKind::Live(LiveCommand::Status),
+                    kind: ButtonKind::Provider(ProviderCommand::Status),
                 },
                 Button {
                     label: "Refresh".to_string(),
-                    kind: ButtonKind::Live(LiveCommand::Refresh),
-                },
-                Button {
-                    label: "Snapshot".to_string(),
-                    kind: ButtonKind::NowPlaying,
+                    kind: ButtonKind::Provider(ProviderCommand::Refresh),
                 },
             ],
         }
@@ -161,15 +153,15 @@ impl TuiApp {
             buttons: vec![
                 Button {
                     label: "Play".to_string(),
-                    kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Play)),
+                    kind: ButtonKind::Provider(ProviderCommand::Fake(FakeChange::Play)),
                 },
                 Button {
                     label: "Pause".to_string(),
-                    kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Pause)),
+                    kind: ButtonKind::Provider(ProviderCommand::Fake(FakeChange::Pause)),
                 },
                 Button {
                     label: "Next".to_string(),
-                    kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Next)),
+                    kind: ButtonKind::Provider(ProviderCommand::Fake(FakeChange::Next)),
                 },
                 Button {
                     label: "Seek…".to_string(),
@@ -177,19 +169,19 @@ impl TuiApp {
                 },
                 Button {
                     label: "Fail".to_string(),
-                    kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Fail)),
+                    kind: ButtonKind::Provider(ProviderCommand::Fake(FakeChange::Fail)),
                 },
                 Button {
                     label: "Recover".to_string(),
-                    kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Recover)),
+                    kind: ButtonKind::Provider(ProviderCommand::Fake(FakeChange::Recover)),
                 },
                 Button {
                     label: "Slow".to_string(),
-                    kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Slow)),
+                    kind: ButtonKind::Provider(ProviderCommand::Fake(FakeChange::Slow)),
                 },
                 Button {
                     label: "Normal".to_string(),
-                    kind: ButtonKind::Live(LiveCommand::Fake(FakeChange::Normal)),
+                    kind: ButtonKind::Provider(ProviderCommand::Fake(FakeChange::Normal)),
                 },
             ],
         }

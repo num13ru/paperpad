@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn remote_viewport_excludes_local_system_ui() {
-        assert_eq!(remote_viewport_size((1272, 1696)), (1272, 1624));
+        assert_eq!(remote_viewport_size((1272, 1696)), (1272, 1552));
         assert_eq!(remote_viewport_size((100, 40)), (100, 0));
         assert_eq!(remote_viewport_size((0, 40)), (0, 0));
     }

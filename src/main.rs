@@ -20,7 +20,7 @@ mod config;
 mod discovery;
 mod display;
 mod input;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 mod kindle_power;
 mod latency;
 mod mxcfb;

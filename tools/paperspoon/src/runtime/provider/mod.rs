@@ -75,8 +75,7 @@ impl Worker {
         worker.threads.push(thread::spawn(move || watch.run(quit)));
         let stopping = worker.stop.clone();
         let deck = worker.deck.clone();
-        let embed = opts.provider != DeckProvider::Fake
-            || opts.live_provider == crate::live_now_playing::ProviderKind::Fake;
+        let embed = opts.media_enabled();
         let mut projection = crate::live_now_playing::Projection::default();
         worker.threads.push(thread::spawn(move || {
             while !stopping.load(Ordering::Acquire) {
