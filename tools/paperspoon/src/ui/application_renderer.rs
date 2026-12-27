@@ -59,11 +59,8 @@ impl ApplicationRenderer {
     ) -> Result<(), String> {
         self.draw_text(canvas, layout, layout.title, Mono1Pixel::Black)?;
         for button in &layout.buttons {
-            if let Some(player) = &button.player {
-                self.draw_player(canvas, layout, button.label, player)?;
-                continue;
-            }
-            let label_color = if button.pressed {
+            let invert = button.pressed && button.slider.is_none() && button.player.is_none();
+            let label_color = if invert {
                 canvas.fill_rect(
                     button.bounds.x,
                     button.bounds.y,
@@ -82,8 +79,10 @@ impl ApplicationRenderer {
                 );
                 Mono1Pixel::Black
             };
-            if let Some(slider) = &button.slider {
-                slider.draw(canvas, label_color);
+            if let Some(player) = &button.player {
+                self.draw_player(canvas, layout, button.label, player)?;
+            } else if let Some(slider) = &button.slider {
+                slider.draw(canvas, button.pressed);
                 self.draw_text(
                     canvas,
                     layout,
@@ -128,10 +127,8 @@ impl ApplicationRenderer {
             text_renderer::{HorizontalAlignment, TextRole},
         };
         use Mono1Pixel::{Black, White};
-        let bounds = run.area;
         let panel = player.panel;
         let cover = player.cover;
-        canvas.outline_rect(bounds.x, bounds.y, bounds.width, bounds.height, Black);
         if let Some(image) = panel
             .art
             .iter()
@@ -194,19 +191,20 @@ impl ApplicationRenderer {
             )?;
         }
         if let (Some(bar), Some(times)) = (player.seek, player.times) {
-            let height = if matches!(player.pressed, Some(Control::Seek(_))) {
-                40
-            } else {
-                24
+            let track = super::Rect {
+                y: bar.y + (bar.height - 24) / 2,
+                height: 24,
+                ..bar
             };
-            let y = bar.y + (bar.height - height) / 2;
-            canvas.outline_rect(bar.x, y, bar.width, height, Black);
-            if let Some(value) = panel.progress {
-                let fill = (u32::from(bar.width) * u32::from(value) / 65535) as u16;
-                if fill > 0 {
-                    canvas.fill_rect(bar.x, y, fill, height, Black);
-                }
-            }
+            let fill = (u32::from(bar.width) * u32::from(panel.progress.unwrap_or_default())
+                / 65535) as u16;
+            super::track::draw(
+                canvas,
+                track,
+                crate::deck::Axis::Horizontal,
+                fill,
+                matches!(player.pressed, Some(Control::Seek(_))),
+            );
             for (seconds, prefix, alignment) in [
                 (panel.elapsed, "", HorizontalAlignment::Left),
                 (panel.remaining, "-", HorizontalAlignment::Right),

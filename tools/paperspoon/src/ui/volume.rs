@@ -1,6 +1,6 @@
 use super::{Rect, mono_renderer::MonoCanvas};
 use crate::deck::{Audio, Axis, Snapshot, VOLUME};
-use paper_protocol::Mono1Pixel;
+use paper_protocol::Mono1Pixel::Black;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Slider {
@@ -72,25 +72,25 @@ impl Slider {
         Some(((u32::from(offset.min(length)) * 100 + n / 2) / n) as u8)
     }
 
-    pub fn draw(&self, canvas: &mut MonoCanvas, ink: Mono1Pixel) {
+    pub fn draw(&self, canvas: &mut MonoCanvas, pressed: bool) {
         let t = self.track;
         if t.width == 0 {
             return;
         }
         let level = u32::from(self.level.unwrap_or_default());
-        let offset = |span: u16| ((u32::from(span - 1) * level + 50) / 100) as u16;
-        canvas.outline_rect(t.x, t.y, t.width, t.height, ink);
+        let span = match self.axis {
+            Axis::Horizontal => t.width,
+            Axis::Vertical => t.height,
+        };
+        let offset = ((u32::from(span - 1) * level + 50) / 100) as u16;
+        super::track::draw(canvas, t, self.axis, offset, pressed);
         match self.axis {
             Axis::Horizontal => {
-                let dx = offset(t.width);
-                canvas.fill_rect(t.x, t.y, dx, t.height, ink);
-                canvas.fill_rect(t.x + dx - 7, t.y - 12, 15, 38, ink);
+                canvas.fill_rect(t.x + offset - 7, t.y - 12, 15, 38, Black);
             }
             Axis::Vertical => {
-                let dy = offset(t.height);
-                let y = t.y + t.height - 1 - dy;
-                canvas.fill_rect(t.x, y, t.width, dy, ink);
-                canvas.fill_rect(t.x - 12, y - 7, 38, 15, ink);
+                let y = t.y + t.height - 1 - offset;
+                canvas.fill_rect(t.x - 12, y - 7, 38, 15, Black);
             }
         }
     }
@@ -100,6 +100,70 @@ impl Slider {
 mod tests {
     use super::*;
     use paper_protocol::Mono1Pixel::{Black, White};
+
+    #[test]
+    fn volume_press_changes_only_the_active_track() {
+        use crate::{
+            application_input::ApplicationInput, application_renderer::ApplicationRenderer,
+            application_ui::ApplicationUi, deck::Deck,
+        };
+        use paper_protocol::{
+            V2Pointer,
+            V2PointerPhase::{Down, Up},
+        };
+        use std::sync::Arc;
+
+        let deck = Arc::new(Deck::parse(include_str!("../../examples/deck-volume.toml")).unwrap());
+        deck.publish(
+            1,
+            &Snapshot {
+                audio: Audio::Known {
+                    uid: "out".into(),
+                    muted: Some(false),
+                    volume: Some(50),
+                },
+                ..Default::default()
+            },
+        );
+        let mut ui = ApplicationUi::new(deck);
+        let mut input = ApplicationInput::default();
+        let mut renderer = ApplicationRenderer::new().unwrap();
+        let (w, h) = (640, 800);
+        input.set_viewport(&mut ui, Some((w, h)));
+        let rest = renderer.render(&ui, w, h).unwrap();
+        for i in [0, 1] {
+            let layout = ui.layout(w, h).unwrap();
+            let slider = layout.buttons[i].slider.as_ref().unwrap();
+            let t = slider.track;
+            let (x, y) = (t.x + t.width / 2, t.y + t.height / 2);
+            let allowed = match slider.axis {
+                Axis::Horizontal => Rect {
+                    y: y - 20,
+                    height: 40,
+                    ..t
+                },
+                Axis::Vertical => Rect {
+                    x: x - 20,
+                    width: 40,
+                    ..t
+                },
+            };
+            let press = input.handle_pointer(&mut ui, V2Pointer::new(Down, x, y));
+            assert!(press.visual_changed && press.activation.is_none());
+            let down = renderer.render(&ui, w, h).unwrap();
+            assert_ne!(rest, down);
+            for row in 0..h {
+                for col in 0..w {
+                    if rest.pixel(col, row) != down.pixel(col, row) {
+                        assert!(allowed.contains(col, row), "press spill at {col},{row}");
+                    }
+                }
+            }
+            let release = input.handle_pointer(&mut ui, V2Pointer::new(Up, x, y));
+            assert!(release.activation.is_some());
+            assert_eq!(renderer.render(&ui, w, h).unwrap(), rest);
+        }
+    }
 
     #[test]
     fn fill_and_touch_share_the_same_scale() {
@@ -119,7 +183,7 @@ mod tests {
                 };
                 let slider = Slider::new(bounds, axis, &snapshot);
                 let mut canvas = MonoCanvas::new(240, 240).unwrap();
-                slider.draw(&mut canvas, Black);
+                slider.draw(&mut canvas, false);
                 let frame = canvas.into_frame().unwrap();
                 let points = match axis {
                     Axis::Horizontal => [(70, 180), (170, 180)],

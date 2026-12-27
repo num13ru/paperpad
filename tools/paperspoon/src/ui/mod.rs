@@ -7,6 +7,7 @@ pub mod gray_renderer;
 pub mod mono_renderer;
 mod player;
 pub mod text_renderer;
+mod track;
 mod volume;
 
 /// Half-open rectangle in remote-viewport coordinates.
