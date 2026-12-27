@@ -137,6 +137,11 @@ releases touch and removes the temporary discovery firewall rule on exit. The
 **Exit** button restores the launch screen. When Kindle goes to sleep, its
 firmware takes over the display.
 
+While running, even when disconnected, PaperPad asks Kindle to reset its idle
+timer once a minute. This uses more battery. Press the power button to sleep
+manually, or tap **Exit** to let the normal idle timer run. If the firmware
+rejects the request, PaperPad logs the failure and automatic sleep still works.
+
 ### Preview on the desktop
 
 With PaperSpoon running, start:

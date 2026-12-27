@@ -2,7 +2,7 @@
 
 use crate::config::PaperpadConfig;
 use crate::input::evdev::{DecodedInput, EvdevReader};
-use crate::kindle_power::KindlePowerMonitor;
+use crate::kindle_power::{KeepAwake, KindlePowerMonitor};
 use crate::latency;
 use crate::mxcfb::MxcfbDisplayBackend;
 use crate::net::Paperspoon;
@@ -82,6 +82,7 @@ fn drive(
         .service(display, paperspoon)
         .context("service initial native PaperPad state")?;
 
+    let mut awake = KeepAwake::new();
     loop {
         if shutdown_requested() {
             runtime.cancel_contact();
@@ -89,8 +90,10 @@ fn drive(
             return Ok(());
         }
 
+        awake.service(Instant::now());
+        let deadline = awake.deadline(display.next_maintenance_deadline());
         let ready = runtime_wait
-            .wait_for_session(power.fd(), display.next_maintenance_deadline())
+            .wait_for_session(power.fd(), Some(deadline))
             .context("wait for native PaperPad runtime readiness")?;
         if ready.power.is_some() {
             return Ok(());
