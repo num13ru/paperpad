@@ -65,6 +65,28 @@ Changing the subscription starts a fresh generation. A URL session rejects
 changes requiring a socket until restart. A socket session keeps its provider.
 Restart to switch providers or replace a catalog.
 
+## Output volume
+
+The [volume example](../tools/paperspoon/examples/deck-volume.toml) shows all
+three sizes of `kind = "widget"` with `id = "audio.output_volume"`.
+
+| `col_span` | `row_span` | Control |
+| --- | --- | --- |
+| 2 | 1 | Horizontal slider, louder to the right |
+| 1 | 2 | Vertical slider, louder toward the top |
+| 1 | 1 | Mute toggle only (also the default when spans are omitted) |
+
+Other spans are rejected. Tap the track or drag and release inside the same
+widget to set the Mac's default output volume from 0 to 100%. The percentage
+updates on readback. Releasing outside the widget cancels the change.
+Sliders never send a mute command. Allow at least 80 × 110 pixels per slider.
+
+Try `--deck=tools/paperspoon/examples/deck-volume.toml --deck-provider=fake`
+for simulated controls. For real output, reload the updated Hammerspoon bridge
+and use `--deck-provider=hammerspoon` with forwarding enabled. An older mute-only
+bridge or an output without volume control shows N/A. A disconnected bridge
+shows a question mark.
+
 ## Output mute and tasks
 
 [Controls](../tools/paperspoon/examples/deck-controls.toml) repeats the

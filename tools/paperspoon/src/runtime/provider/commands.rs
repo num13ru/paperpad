@@ -1,5 +1,5 @@
 use paperspoon::{
-    deck::{Audio, MUTE, Snapshot, Status, WhenActive},
+    deck::{Audio, MUTE, Snapshot, Status, VOLUME, WhenActive},
     operator_log,
 };
 use std::{
@@ -7,16 +7,51 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(untagged)]
+pub(super) enum Write {
+    Mute {
+        uid: String,
+        desired: bool,
+    },
+    Volume {
+        uid: String,
+        observed: u8,
+        desired: u8,
+    },
+}
+
+impl Write {
+    fn waiting(&self, audio: &Audio) -> bool {
+        let Audio::Known { uid, muted, .. } = audio else {
+            return false;
+        };
+        match self {
+            Self::Mute {
+                uid: output,
+                desired,
+            } => output == uid && muted.is_some_and(|v| v != *desired),
+            Self::Volume {
+                uid: output,
+                desired,
+                ..
+            } => output == uid && audio.volume().is_some_and(|v| v != *desired),
+        }
+    }
+}
+
+#[derive(Debug, serde::Serialize)]
 pub(super) struct Command {
-    pub audio: Option<(String, bool)>,
+    #[serde(flatten)]
+    pub audio: Option<Write>,
+    #[serde(rename = "request_id")]
     pub id: u64,
     pub target: String,
     pub op: &'static str,
 }
 
 struct Pending {
-    audio: Option<Audio>,
+    audio: Option<Write>,
     target: String,
     goal: Option<Status>,
     until: Instant,
@@ -31,23 +66,73 @@ pub(super) struct Requests {
 
 impl Requests {
     pub fn mute(&mut self, s: &mut Snapshot, observed: Audio, now: Instant) -> Option<Command> {
-        if self.pending.len() >= 32 || s.audio != observed || s.busy.contains(MUTE) {
-            return None;
-        }
-        let Audio::Known { uid, muted } = observed else {
+        let Audio::Known {
+            uid,
+            muted: Some(muted),
+            ..
+        } = &observed
+        else {
             return None;
         };
+        self.write(
+            s,
+            &observed,
+            Write::Mute {
+                uid: uid.clone(),
+                desired: !muted,
+            },
+            now,
+        )
+    }
+
+    pub fn volume(
+        &mut self,
+        s: &mut Snapshot,
+        audio: Audio,
+        desired: u8,
+        now: Instant,
+    ) -> Option<Command> {
+        let Audio::Known { uid, .. } = &audio else {
+            return None;
+        };
+        let observed = audio.volume()?;
+        if desired > 100 || desired == observed {
+            return None;
+        }
+        self.write(
+            s,
+            &audio,
+            Write::Volume {
+                uid: uid.clone(),
+                observed,
+                desired,
+            },
+            now,
+        )
+    }
+
+    fn write(
+        &mut self,
+        s: &mut Snapshot,
+        observed: &Audio,
+        write: Write,
+        now: Instant,
+    ) -> Option<Command> {
+        let (target, op) = match write {
+            Write::Mute { .. } => (MUTE, "set_mute"),
+            Write::Volume { .. } => (VOLUME, "set_volume"),
+        };
+        if self.pending.len() >= 32 || &s.audio != observed || s.busy.contains(target) {
+            return None;
+        }
         self.next += 1;
-        s.busy.insert(MUTE.into());
-        s.failed.remove(MUTE);
+        s.busy.insert(target.into());
+        s.failed.remove(target);
         self.pending.insert(
             self.next,
             Pending {
-                audio: Some(Audio::Known {
-                    uid: uid.clone(),
-                    muted: !muted,
-                }),
-                target: MUTE.into(),
+                audio: Some(write.clone()),
+                target: target.into(),
                 goal: None,
                 until: now + self.timeout,
                 inspecting: false,
@@ -55,9 +140,9 @@ impl Requests {
         );
         Some(Command {
             id: self.next,
-            target: MUTE.into(),
-            op: "set_mute",
-            audio: Some((uid, !muted)),
+            target: target.into(),
+            op,
+            audio: Some(write),
         })
     }
     pub fn new(timeout: Duration) -> Self {
@@ -139,12 +224,12 @@ impl Requests {
 
     pub fn reconcile(&mut self, snapshot: &mut Snapshot) {
         self.pending.retain(|_, req| {
-            if let Some(expected)=&req.audio{
-                if expected==&snapshot.audio || !matches!((expected,&snapshot.audio),(Audio::Known{uid:a,..},Audio::Known{uid:b,..}) if a==b){
-                    snapshot.busy.remove(MUTE);
-                    return false
+            if let Some(write) = &req.audio {
+                if write.waiting(&snapshot.audio) {
+                    return true;
                 }
-                return true
+                snapshot.busy.remove(&req.target);
+                return false;
             }
             let reached = req.goal.is_some() && snapshot.apps.get(&req.target) == req.goal.as_ref();
             if reached {
@@ -180,12 +265,48 @@ impl Requests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_requires_observation_and_keeps_mute() {
+        let mut requests = Requests::new(Duration::from_secs(5));
+        let now = Instant::now();
+        let audio = |volume| Audio::Known {
+            uid: "out".into(),
+            muted: Some(true),
+            volume,
+        };
+        let mut s = Snapshot {
+            audio: audio(Some(25)),
+            ..Default::default()
+        };
+        for (old, desired) in [(Some(24), 30), (Some(25), 101), (Some(25), 25), (None, 42)] {
+            assert!(requests.volume(&mut s, audio(old), desired, now).is_none());
+        }
+        let cmd = requests.volume(&mut s, audio(Some(25)), 80, now).unwrap();
+        assert_eq!(
+            serde_json::to_value(&cmd).unwrap(),
+            serde_json::json!({
+                "request_id":cmd.id, "op":"set_volume", "target":VOLUME, "uid":"out", "observed":25, "desired":80
+            })
+        );
+        requests.result(&mut s, cmd.id, true, "");
+        assert_eq!(s.audio, audio(Some(25)));
+        assert!(requests.volume(&mut s, audio(Some(25)), 10, now).is_none());
+        let mut fake = super::super::fake::Fake::new(Default::default());
+        fake.snapshot = s.clone();
+        fake.apply(&cmd);
+        s.audio = fake.snapshot.audio;
+        assert_eq!(s.audio, audio(Some(80)));
+        requests.reconcile(&mut s);
+        assert!(s.busy.is_empty());
+    }
     #[test]
     fn mute_is_observed_and_scoped_to_output() {
         let mut r = Requests::new(Duration::from_secs(5));
         let audio = |uid: &str, muted| Audio::Known {
             uid: uid.into(),
-            muted,
+            muted: Some(muted),
+            volume: None,
         };
         let mut s = Snapshot {
             audio: audio("one", false),

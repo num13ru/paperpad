@@ -134,6 +134,7 @@ impl Drop for Worker {
 struct Engine {
     epoch: u64,
     audio: bool,
+    volume: bool,
     deck: Arc<Deck>,
     wake: SyncSender<()>,
     generation: u64,
@@ -146,7 +147,9 @@ impl Engine {
         self.epoch != self.deck.epoch()
     }
     fn capabilities(&self) -> Vec<&'static str> {
-        if self.audio {
+        if self.volume {
+            vec![paperspoon::deck::MUTE, paperspoon::deck::VOLUME]
+        } else if self.audio {
             vec![paperspoon::deck::MUTE]
         } else {
             vec![]
@@ -157,6 +160,7 @@ impl Engine {
         let (epoch, subscription) = self.deck.subscription();
         self.epoch = epoch;
         self.audio = subscription.audio;
+        self.volume = subscription.volume;
         (self.generation, subscription.bundles)
     }
 
@@ -174,6 +178,7 @@ impl Engine {
             generation: 0,
             epoch: 0,
             audio: false,
+            volume: false,
             snapshot: Snapshot::default(),
             requests: commands::Requests::new(Duration::from_secs(5)),
         }
@@ -211,6 +216,14 @@ impl Engine {
         let (target, app) = match intent.target {
             Target::App(id, policy) => (id, Some(policy)),
             Target::Action(id) => (id, None),
+            Target::Volume(_) => {
+                return self.requests.volume(
+                    &mut self.snapshot,
+                    intent.audio,
+                    intent.volume?,
+                    Instant::now(),
+                );
+            }
             Target::Mute => {
                 return self
                     .requests
@@ -256,7 +269,10 @@ impl Engine {
                 // Action-only requests also expire when simulated replies are lost.
                 let had_busy = !self.snapshot.busy.is_empty();
                 for id in self.expire() {
-                    if id == paperspoon::deck::MUTE {
+                    if matches!(
+                        id.as_str(),
+                        paperspoon::deck::MUTE | paperspoon::deck::VOLUME
+                    ) {
                         self.snapshot.audio = fake.snapshot.audio.clone()
                     } else {
                         self.snapshot.observe(&id, fake.snapshot.apps[&id]);

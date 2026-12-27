@@ -1,6 +1,6 @@
 use super::Engine;
 use paperspoon::{
-    deck::{Audio, Event, MUTE, Status},
+    deck::{Audio, Event, MUTE, Status, VOLUME},
     operator_log,
 };
 use serde::Deserialize;
@@ -201,6 +201,13 @@ fn send(stream: &mut UnixStream, generation: u64, mut value: Value) -> io::Resul
     stream.write_all(&bytes)
 }
 
+fn negotiated_audio(mut audio: Audio, volume_enabled: bool) -> Audio {
+    if !volume_enabled && let Audio::Known { volume, .. } = &mut audio {
+        *volume = None;
+    }
+    audio
+}
+
 fn session(
     mut stream: UnixStream,
     engine: &mut Engine,
@@ -213,6 +220,7 @@ fn session(
     stream.set_write_timeout(Some(Duration::from_millis(500)))?;
     let (generation, ids) = engine.subscribe();
     let mut audio_enabled = false;
+    let mut volume_enabled = false;
     let capabilities = engine.capabilities();
     send(
         &mut stream,
@@ -285,8 +293,10 @@ fn session(
                     engine.snapshot.apps = apps;
                     audio_enabled =
                         capabilities.contains(&MUTE) && offered.iter().any(|id| id == MUTE);
+                    volume_enabled =
+                        capabilities.contains(&VOLUME) && offered.iter().any(|id| id == VOLUME);
                     engine.snapshot.audio = if audio_enabled {
-                        audio
+                        negotiated_audio(audio, volume_enabled)
                     } else {
                         Audio::Unsupported
                     };
@@ -299,7 +309,7 @@ fn session(
                         continue;
                     }
                     seq = Some(s);
-                    engine.snapshot.audio = audio;
+                    engine.snapshot.audio = negotiated_audio(audio, volume_enabled);
                     engine.observed();
                 }
                 Body::State {
@@ -334,11 +344,8 @@ fn session(
             }
             for event in rx.try_iter().take(32) {
                 if enabled && let Some(command) = engine.command(event) {
-                    let mut msg = json!({"type":"command","request_id":command.id,"op":command.op,"target":command.target});
-                    if let Some((uid, desired)) = command.audio {
-                        msg["uid"] = json!(uid);
-                        msg["desired"] = json!(desired);
-                    }
+                    let mut msg = json!(command);
+                    msg["type"] = json!("command");
                     send(&mut stream, generation, msg)?;
                 }
             }

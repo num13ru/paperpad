@@ -5,8 +5,9 @@ use crate::deck::{Control, Intent};
 use paper_protocol::{V2Pointer, V2PointerPhase};
 
 impl Intent {
-    // Only the seek position and the optional cover reveal can change during a hold.
+    // Positions can change during a hold. The target and observation must still match.
     fn release(mut self, mut released: Self) -> Option<Self> {
+        self.volume = released.volume;
         if let (Some(down), Some(up)) = (&mut self.media, &mut released.media) {
             match (down.control, up.control) {
                 (Control::OpenMusic, Control::OpenMusic) if down.track != up.track => {
@@ -142,6 +143,63 @@ impl ApplicationInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_uses_span_and_release_position() {
+        use crate::deck::{Audio, Deck, Snapshot, Target};
+        use V2PointerPhase::{Down, Up};
+        let deck = std::sync::Arc::new(
+            Deck::parse(include_str!("../../examples/deck-volume.toml")).unwrap(),
+        );
+        let mut snapshot = Snapshot {
+            audio: Audio::Known {
+                uid: "speakers".into(),
+                muted: Some(true),
+                volume: Some(50),
+            },
+            ..Default::default()
+        };
+        deck.publish(1, &snapshot);
+        let mut ui = ApplicationUi::new(deck.clone());
+        let mut input = tracker(&mut ui);
+        let layout = ui.layout(1272, 1624).unwrap();
+        let wide = layout.buttons[0].bounds;
+        let tall = layout.buttons[1].bounds;
+        let mute = layout.buttons[2].bounds;
+        assert!(layout.buttons[2].slider.is_none());
+        let mut gesture = |from: (u16, u16), to: (u16, u16)| {
+            input.handle_pointer(&mut ui, pointer(Down, from.0, from.1));
+            input
+                .handle_pointer(&mut ui, pointer(Up, to.0, to.1))
+                .activation
+                .map(|a| a.intent)
+        };
+        let left = (wide.x + 1, wide.y + wide.height * 3 / 4);
+        let right = (wide.x + wide.width - 1, left.1);
+        let top = (tall.x + tall.width / 2, tall.y + 95);
+        let bottom = (top.0, tall.y + tall.height - 1);
+        assert_eq!(gesture(left, right).unwrap().volume, Some(100));
+        assert_eq!(gesture(right, left).unwrap().volume, Some(0));
+        assert_eq!(gesture(top, bottom).unwrap().volume, Some(0));
+        assert_eq!(gesture(bottom, top).unwrap().volume, Some(100));
+        assert!(gesture(left, bottom).is_none());
+        let tap = gesture((mute.x, mute.y), (mute.x, mute.y)).unwrap();
+        assert_eq!(tap.target, Target::Mute);
+        assert_eq!(tap.volume, None);
+        input.handle_pointer(&mut ui, pointer(Down, left.0, left.1));
+        snapshot.audio = Audio::Known {
+            uid: "other".into(),
+            muted: Some(true),
+            volume: Some(50),
+        };
+        deck.publish(1, &snapshot);
+        assert!(
+            input
+                .handle_pointer(&mut ui, pointer(Up, right.0, right.1))
+                .activation
+                .is_none()
+        );
+    }
     #[test]
     fn mute_hold_cancels_on_device_switch() {
         use crate::deck::{Audio, Deck, Snapshot};
@@ -154,7 +212,8 @@ mod tests {
             let snapshot = Snapshot {
                 audio: Audio::Known {
                     uid: uid.into(),
-                    muted: uid == "headset",
+                    muted: Some(uid == "headset"),
+                    volume: None,
                 },
                 ..Default::default()
             };

@@ -12,6 +12,30 @@ fn receive(client: &mut BufReader<UnixStream>) -> Value {
 }
 
 #[test]
+fn legacy_mute_bridge_keeps_volume_disabled() {
+    let deck = Deck::parse(include_str!("../../../../examples/deck-volume.toml")).unwrap();
+    let mut snapshot = paperspoon::deck::Snapshot {
+        audio: serde_json::from_value(json!({"state":"known","uid":"a","muted":false})).unwrap(),
+        ..Default::default()
+    };
+    deck.publish(1, &snapshot);
+    assert!(deck.capture(4).is_some());
+    assert!(deck.capture(1).is_none());
+    let audio = Audio::Known {
+        uid: "a".into(),
+        muted: None,
+        volume: Some(50),
+    };
+    snapshot.audio = negotiated_audio(audio.clone(), false);
+    deck.publish(1, &snapshot);
+    assert!(deck.capture(1).is_none());
+    snapshot.audio = negotiated_audio(audio, true);
+    deck.publish(1, &snapshot);
+    assert!(deck.capture(1).is_some());
+    assert!(deck.capture(4).is_none());
+}
+
+#[test]
 #[cfg(target_os = "macos")]
 fn socket_lifecycle_preserves_foreign_files_and_rejects_non_private_paths() {
     use std::os::unix::fs::PermissionsExt;

@@ -20,11 +20,14 @@ impl Fake {
         if self.refuse {
             return;
         }
-        if let Some((uid, desired)) = &command.audio {
-            self.snapshot.audio = Audio::Known {
-                uid: uid.clone(),
-                muted: *desired,
-            };
+        if let Some(write) = &command.audio {
+            use super::commands::Write;
+            if let Audio::Known { muted, volume, .. } = &mut self.snapshot.audio {
+                match write {
+                    Write::Mute { desired, .. } => *muted = Some(*desired),
+                    Write::Volume { desired, .. } => *volume = Some(*desired),
+                }
+            }
             return;
         }
         let status = match command.op {
@@ -67,7 +70,8 @@ impl Fake {
         let mut snapshot = Snapshot {
             audio: Audio::Known {
                 uid: "speakers".into(),
-                muted: false,
+                muted: Some(false),
+                volume: Some(50),
             },
             ..Default::default()
         };
@@ -88,7 +92,10 @@ impl Fake {
     pub fn control(&mut self, key: u8) {
         match key {
             9 => {
-                if let Audio::Known { muted, .. } = &mut self.snapshot.audio {
+                if let Audio::Known {
+                    muted: Some(muted), ..
+                } = &mut self.snapshot.audio
+                {
                     *muted = !*muted
                 }
                 return;
@@ -102,7 +109,8 @@ impl Fake {
                     matches!(&self.snapshot.audio,Audio::Known{uid,..} if uid=="speakers");
                 self.snapshot.audio = Audio::Known {
                     uid: if speakers { "headphones" } else { "speakers" }.into(),
-                    muted: false,
+                    muted: Some(false),
+                    volume: Some(50),
                 };
                 return;
             }

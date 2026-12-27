@@ -82,7 +82,20 @@ impl ApplicationRenderer {
                 );
                 Mono1Pixel::Black
             };
-            if let Some(detail) = &button.detail
+            if let Some(slider) = &button.slider {
+                slider.draw(canvas, label_color);
+                self.draw_text(
+                    canvas,
+                    layout,
+                    TextRun {
+                        area: slider.caption,
+                        text: &slider.text,
+                        role: crate::text_renderer::TextRole::NowPlayingState,
+                        ..button.label
+                    },
+                    label_color,
+                )?;
+            } else if let Some(detail) = &button.detail
                 && button.bounds.height >= 90
             {
                 let mut run = button.label;
