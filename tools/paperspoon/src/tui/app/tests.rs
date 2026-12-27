@@ -1,5 +1,6 @@
 use super::*;
 use crate::now_playing_provider::FakeChange;
+use crate::operator::ProviderCommand;
 use crate::operator_log::{Level, LogBuffer};
 use std::path::PathBuf;
 
@@ -37,10 +38,6 @@ fn select_button(app: &mut TuiApp, group: usize, button: usize) {
         app.handle_key(TuiKey::Right);
     }
     panic!("did not reach button {button} in group {group}");
-}
-
-fn selected_button(app: &TuiApp, group: usize) -> usize {
-    app.selected[group]
 }
 
 #[test]
@@ -170,20 +167,28 @@ fn seek_editor_dispatches_fake_seek() {
 }
 
 #[test]
-fn fake_provider_disabled_blocks_fake_actions() {
-    let mut app = app_with_context(AppContext {
-        viewport: Some((16, 24)),
-        fake_provider_enabled: false,
-    });
-    select_button(&mut app, 6, 0);
-    assert_eq!(selected_button(&app, 6), 0);
-    let effect = app.handle_key(TuiKey::Enter).unwrap();
-    assert!(matches!(effect, Effect::Status(_)));
+fn normal_mode_skips_both_provider_groups() {
+    let mut app = TuiApp::new(AppContext::default());
+    assert_eq!(
+        app.groups
+            .iter()
+            .map(|g| g.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Application", "Diagnostic", "Gray8", "Images", "Video"]
+    );
+    focus_group(&mut app, 4);
+    app.handle_key(TuiKey::TabForward);
+    assert_eq!(app.focus(), &Focus::Log);
+    assert!(app.click_button(5, 0).is_none());
+    assert!(app.click_button(6, 0).is_none());
 }
 
 #[test]
 fn provider_controls_do_not_require_a_display() {
-    let mut app = app_with_context(test_context());
+    let mut app = TuiApp::new(AppContext {
+        viewport: None,
+        fake_provider_enabled: true,
+    });
     for (index, command) in [ProviderCommand::Status, ProviderCommand::Refresh]
         .into_iter()
         .enumerate()

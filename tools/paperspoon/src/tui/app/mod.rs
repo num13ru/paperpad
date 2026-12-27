@@ -11,7 +11,7 @@ mod editor;
 pub use controls::{Button, ButtonKind, Group};
 pub use editor::{EditorKind, EditorState};
 
-use crate::operator::{DiagnosticFrame, OperatorCommand, ProviderCommand, VideoCommand};
+use crate::operator::{DiagnosticFrame, OperatorCommand, VideoCommand};
 use crate::operator_log::{LogBuffer, LogPosition, LogWindow};
 use crate::tui::log_selection::{LogPoint, LogSelection};
 
@@ -79,7 +79,7 @@ pub struct AppContext {
 // ---------- App ----------
 
 pub struct TuiApp {
-    context: AppContext,
+    viewport: Option<(u16, u16)>,
     formats: Option<paper_protocol::V2PixelFormats>,
     explicit_viewport: Option<(u16, u16)>,
     groups: Vec<Group>,
@@ -106,13 +106,13 @@ pub struct TuiApp {
 
 impl TuiApp {
     pub fn new(context: AppContext) -> Self {
-        let groups = Self::build_groups();
+        let groups = Self::build_groups(context.fake_provider_enabled);
         let selected = vec![0; groups.len()];
         Self {
             formats: context.viewport.map(|_| {
                 paper_protocol::V2PixelFormats::MONO1.with(paper_protocol::PixelFormat::Gray8)
             }),
-            context,
+            viewport: context.viewport,
             explicit_viewport: None,
             groups,
             focus: Focus::Group(0),
@@ -137,16 +137,12 @@ impl TuiApp {
     // ---- runtime context ----
 
     pub fn set_display(&mut self, display: Option<((u16, u16), paper_protocol::V2PixelFormats)>) {
-        self.context.viewport = display.map(|(viewport, _)| viewport);
+        self.viewport = display.map(|(viewport, _)| viewport);
         self.formats = display.map(|(_, formats)| formats);
     }
 
     fn frame_dimensions(&self) -> Option<(u16, u16)> {
-        self.explicit_viewport.or(self.context.viewport)
-    }
-
-    pub fn set_fake_provider_enabled(&mut self, enabled: bool) {
-        self.context.fake_provider_enabled = enabled;
+        self.explicit_viewport.or(self.viewport)
     }
 
     pub fn set_header(&mut self, left: impl Into<String>, right: impl Into<String>) {
@@ -206,11 +202,8 @@ impl TuiApp {
                 self.frame_dimensions().is_some() && supports(PixelFormat::Gray8)
             }
             ButtonKind::JpegEditor => supports(PixelFormat::Gray8),
-            ButtonKind::Provider(ProviderCommand::Fake(_)) | ButtonKind::SeekEditor => {
-                self.context.fake_provider_enabled
-            }
             ButtonKind::Video(VideoCommand::Play(_)) => supports(PixelFormat::Mono1),
-            ButtonKind::Provider(_) | ButtonKind::Video(_) => true,
+            ButtonKind::Provider(_) | ButtonKind::SeekEditor | ButtonKind::Video(_) => true,
         }
     }
 
@@ -404,23 +397,9 @@ impl TuiApp {
             }
             ButtonKind::Video(command) => Some(Effect::Command(OperatorCommand::Video(command))),
             ButtonKind::Provider(command) => {
-                if matches!(command, ProviderCommand::Fake(_))
-                    && !self.context.fake_provider_enabled
-                {
-                    return Some(Effect::Error(
-                        "Fake provider actions are only available with --now-playing-fake"
-                            .to_string(),
-                    ));
-                }
                 Some(Effect::Command(OperatorCommand::Provider(command)))
             }
             ButtonKind::SeekEditor => {
-                if !self.context.fake_provider_enabled {
-                    return Some(Effect::Error(
-                        "Fake provider actions are only available with --now-playing-fake"
-                            .to_string(),
-                    ));
-                }
                 self.open_editor(EditorKind::SeekSeconds);
                 Some(Effect::Status(
                     "Enter seek position in seconds — Enter to send, Esc to cancel".to_string(),

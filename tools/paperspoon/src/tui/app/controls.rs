@@ -32,8 +32,8 @@ pub struct Group {
 }
 
 impl TuiApp {
-    pub(super) fn build_groups() -> Vec<Group> {
-        vec![
+    pub(super) fn build_groups(fake_provider_enabled: bool) -> Vec<Group> {
+        let mut groups = vec![
             Group {
                 title: "Application".to_string(),
                 buttons: vec![
@@ -100,10 +100,15 @@ impl TuiApp {
                     kind: ButtonKind::JpegEditor,
                 }],
             },
-            Self::now_playing_group(),
-            Self::video_group(),
-            Self::test_provider_group(),
-        ]
+        ];
+        if fake_provider_enabled {
+            groups.push(Self::now_playing_group());
+        }
+        groups.push(Self::video_group());
+        if fake_provider_enabled {
+            groups.push(Self::test_provider_group());
+        }
+        groups
     }
 
     fn now_playing_group() -> Group {

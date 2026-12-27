@@ -289,7 +289,8 @@ commands. Allow Automation access for the host running PaperSpoon. The
 widget observes Apple Music through AppleScript. Switching audio to another
 app does not retarget it. Tap artwork or its placeholder to launch or focus
 Music. A matching track is revealed when supported. Playback is unchanged.
-Use **Music provider → Refresh** after replacing artwork on the same track.
+The **Music provider** and **Test provider** panels appear only with
+`--now-playing-fake`. Using `--deck-provider=fake` alone leaves both hidden.
 A Mono1-only client supports the complete widget.
 
 ## Stop and clean up
